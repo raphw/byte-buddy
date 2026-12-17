@@ -13,7 +13,7 @@ Security fixes are applied only to the latest released version. Users are strong
 
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities via GitHub Security Advisories.
+Please report security vulnerabilities via GitHub Security Advisories. As a second option, reach out to rafael.wth@gmail.com.
 
 **Do not open public issues for security-related reports.**
 
