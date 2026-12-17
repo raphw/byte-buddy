@@ -61,7 +61,6 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -130,9 +129,17 @@ public final class ClassGenerationFuzzer {
 
     /**
      * The super classes that the generated class might extend. Each declares an accessible constructor without
-     * parameters.
+     * parameters, and none of their methods loops over values that the generated code returns, such as
+     * {@code AbstractList#toString} does over the size that a generated {@code size} method returns.
      */
-    private static final Class<?>[] SUPER_CLASSES = {Object.class, AbstractList.class, Exception.class, Number.class};
+    private static final TypeDefinition[] SUPER_CLASSES = {
+            TypeDescription.ForLoadedType.of(Object.class),
+            TypeDescription.ForLoadedType.of(Exception.class),
+            TypeDescription.ForLoadedType.of(Number.class),
+            TypeDescription.ForLoadedType.of(Template.class),
+            // A generic super class makes Byte Buddy generate bridge methods for the overridden methods.
+            TypeDescription.Generic.Builder.parameterizedType(Template.class, String.class).build()
+    };
 
     /**
      * The interfaces that the generated type might implement, including some that declare default methods.
@@ -680,6 +687,47 @@ public final class ClassGenerationFuzzer {
                 throw exception.getCause();
             }
             return null;
+        }
+    }
+
+    /**
+     * A generic super class with abstract methods of different shapes.
+     *
+     * @param <T> The type of the values that this class processes.
+     */
+    public abstract static class Template<T> {
+
+        /**
+         * Returns a value.
+         *
+         * @return A value.
+         */
+        public abstract T value();
+
+        /**
+         * Computes a value.
+         *
+         * @param value A value.
+         * @param other Another value.
+         * @return The computed value.
+         */
+        protected abstract int compute(int value, long other);
+
+        /**
+         * Accepts a value.
+         *
+         * @param value The value.
+         */
+        public abstract void accept(T value);
+
+        /**
+         * Returns the given value.
+         *
+         * @param value The value.
+         * @return The given value.
+         */
+        public T identity(T value) {
+            return value;
         }
     }
 
