@@ -17,6 +17,10 @@
 # Builds the byte-buddy-fuzz harnesses and assembles one runnable fuzzer per harness in $OUT. Invoked by the OSS-Fuzz /
 # ClusterFuzzLite infrastructure inside the container defined by the adjacent Dockerfile.
 
+# The shebang's options do not apply when the infrastructure runs this script as "bash build.sh", so set them here: a
+# failing step must fail the build rather than leave a stale harness in $OUT.
+set -euo pipefail
+
 cd "$SRC/byte-buddy"
 
 # Build the fuzzing module and install its reactor dependency (byte-buddy-dep) into the local repository so that the

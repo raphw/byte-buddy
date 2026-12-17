@@ -12,6 +12,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.MethodRule;
 
+import static net.bytebuddy.matcher.ElementMatchers.isAbstract;
 import static net.bytebuddy.matcher.ElementMatchers.isDeclaredBy;
 import static net.bytebuddy.matcher.ElementMatchers.named;
 import static org.hamcrest.CoreMatchers.is;
@@ -54,6 +55,22 @@ public class FixedValueTest {
                 .getLoaded();
         assertThat(qux.getDeclaredFields().length, is(0));
         assertThat(qux.getDeclaredConstructor().newInstance().bar(), is((Object) Object.class));
+    }
+
+    @Test
+    public void testByteConstantWidenedToDouble() throws Exception {
+        Class<? extends Number> number = new ByteBuddy()
+                .subclass(Number.class)
+                .method(isAbstract())
+                .intercept(FixedValue.value((byte) -33))
+                .make()
+                .load(Number.class.getClassLoader(), ClassLoadingStrategy.Default.WRAPPER)
+                .getLoaded();
+        Number instance = number.getDeclaredConstructor().newInstance();
+        assertThat(instance.doubleValue(), is(-33d));
+        assertThat(instance.floatValue(), is(-33f));
+        assertThat(instance.longValue(), is(-33L));
+        assertThat(instance.intValue(), is(-33));
     }
 
     @Test

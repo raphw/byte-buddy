@@ -38,7 +38,7 @@ public class FuzzRegressionTest {
      * @param data A provider for the recorded input values.
      */
     @FuzzTest
-    public void classGeneration(FuzzedDataProvider data) {
+    public void classGeneration(FuzzedDataProvider data) throws Throwable {
         ClassGenerationFuzzer.fuzzerTestOneInput(data);
     }
 
