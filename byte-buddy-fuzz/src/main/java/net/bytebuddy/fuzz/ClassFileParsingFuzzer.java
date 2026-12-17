@@ -22,11 +22,14 @@ import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
 import net.bytebuddy.pool.TypePool;
 
+import java.lang.reflect.GenericSignatureFormatError;
+
 /**
  * <p>
  * A coverage-guided fuzzing harness that feeds arbitrary bytes to Byte Buddy's {@link TypePool} so that the lazy parsing
  * of class file metadata, generic signatures and annotations is exercised on untrusted input. The invariant under test
- * is that no input, however malformed, may cause anything other than a bounded set of declared exceptions; a
+ * is that no input, however malformed, may cause anything other than a runtime exception or, for a malformed generic
+ * signature, a {@link GenericSignatureFormatError}; a
  * {@link StackOverflowError}, an {@link OutOfMemoryError} from a small input, or a non-terminating loop is a defect.
  * </p>
  * <p>
@@ -91,6 +94,11 @@ public final class ClassFileParsingFuzzer {
             // ASM and Byte Buddy reject structurally malformed input with this exception.
         } catch (IllegalStateException ignored) {
             // Lazily evaluated, malformed metadata is rejected with this exception.
+        } catch (GenericSignatureFormatError ignored) {
+            // A malformed generic signature is resolved lazily and rejected on access, like Class#getTypeParameters does.
+        } catch (RuntimeException ignored) {
+            // ASM does not validate class files, so malformed input can surface as any runtime exception, for example an
+            // ArrayIndexOutOfBoundsException from ClassReader. Such an exception is a bounded rejection, not a defect.
         }
         // A StackOverflowError, OutOfMemoryError or non-terminating loop reaching the fuzzer indicates a defect.
     }

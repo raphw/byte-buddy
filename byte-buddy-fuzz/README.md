@@ -6,7 +6,7 @@ Buddy's two security-relevant surfaces:
 | Harness | Class | What it tests | Oracle |
 | --- | --- | --- | --- |
 | Generation | `ClassGenerationFuzzer` | Byte Buddy emitting class files | The class always loads, i.e. passes the JVM byte code verifier — a `VerifyError`/`ClassFormatError` is a defect |
-| Parsing | `ClassFileParsingFuzzer` | `TypePool` parsing untrusted class files | Only a bounded set of declared exceptions may escape — a `StackOverflowError`/`OutOfMemoryError`/hang is a defect |
+| Parsing | `ClassFileParsingFuzzer` | `TypePool` parsing untrusted class files | Only runtime exceptions may escape — a `StackOverflowError`/`OutOfMemoryError`/hang is a defect |
 
 The generation harness is the higher-value target: it exercises Byte Buddy's *own* code and uses the JVM verifier as a
 free oracle. Raw class-file parsing largely delegates to ASM, which is already continuously fuzzed upstream, so the

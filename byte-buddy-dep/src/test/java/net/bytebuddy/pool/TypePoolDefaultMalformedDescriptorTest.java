@@ -1,0 +1,95 @@
+package net.bytebuddy.pool;
+
+import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.dynamic.ClassFileLocator;
+import org.junit.Test;
+import org.objectweb.asm.AnnotationVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+
+public class TypePoolDefaultMalformedDescriptorTest {
+
+    private static final String FOO = "foo";
+
+    private static final String TYPE_NAME = "net.bytebuddy.test.Sample";
+
+    private static final String INTERNAL_NAME = "net/bytebuddy/test/Sample";
+
+    private static final String OBJECT_DESCRIPTOR = "Ljava/lang/Object;";
+
+    private static final String METHOD_DESCRIPTOR = "(Ljava/lang/String;)V";
+
+    private static TypeDescription describe(byte[] classFile) {
+        return TypePool.Default.of(new ClassFileLocator.Compound(
+                ClassFileLocator.Simple.of(TYPE_NAME, classFile),
+                ClassFileLocator.ForClassLoader.ofSystemLoader())).describe(TYPE_NAME).resolve();
+    }
+
+    private static ClassWriter classWriter(int version) {
+        ClassWriter classWriter = new ClassWriter(0);
+        classWriter.visit(version, Opcodes.ACC_PUBLIC, INTERNAL_NAME, null, "java/lang/Object", null);
+        return classWriter;
+    }
+
+    private static byte[] ofField(String descriptor) {
+        ClassWriter classWriter = classWriter(Opcodes.V1_8);
+        classWriter.visitField(Opcodes.ACC_PUBLIC, FOO, descriptor, null, null).visitEnd();
+        classWriter.visitEnd();
+        return classWriter.toByteArray();
+    }
+
+    private static byte[] ofMethod(String descriptor) {
+        ClassWriter classWriter = classWriter(Opcodes.V1_8);
+        classWriter.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, FOO, descriptor, null, null).visitEnd();
+        classWriter.visitEnd();
+        return classWriter.toByteArray();
+    }
+
+    @Test
+    public void testFieldOfFieldTypeIsResolved() throws Exception {
+        assertThat(describe(ofField(OBJECT_DESCRIPTOR)).getDeclaredFields().getOnly().getType().asErasure(),
+                is(TypeDescription.ForLoadedType.of(Object.class)));
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void testFieldOfMethodTypeIsRejected() throws Exception {
+        describe(ofField(METHOD_DESCRIPTOR));
+    }
+
+    @Test
+    public void testMethodOfFieldTypesIsResolved() throws Exception {
+        assertThat(describe(ofMethod("(" + OBJECT_DESCRIPTOR + ")V")).getDeclaredMethods().getOnly().getParameters().asTypeList().getStackSize(), is(1));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testMethodParameterOfMethodTypeIsRejected() throws Exception {
+        describe(ofMethod("(" + METHOD_DESCRIPTOR + ")V"));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testMethodReturnTypeOfMethodTypeIsRejected() throws Exception {
+        describe(ofMethod("()" + METHOD_DESCRIPTOR)).getDeclaredMethods().getOnly().getReturnType();
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void testRecordComponentOfMethodTypeIsRejected() throws Exception {
+        ClassWriter classWriter = classWriter(Opcodes.V16);
+        classWriter.visitRecordComponent(FOO, METHOD_DESCRIPTOR, null).visitEnd();
+        classWriter.visitEnd();
+        describe(classWriter.toByteArray());
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void testAnnotationTypeValueOfMethodTypeIsRejected() throws Exception {
+        ClassWriter classWriter = classWriter(Opcodes.V1_8);
+        AnnotationVisitor annotationVisitor = classWriter.visitAnnotation("Lnet/bytebuddy/test/Annotation;", true);
+        annotationVisitor.visit(FOO, Type.getMethodType(METHOD_DESCRIPTOR));
+        annotationVisitor.visitEnd();
+        classWriter.visitEnd();
+        describe(classWriter.toByteArray());
+    }
+}

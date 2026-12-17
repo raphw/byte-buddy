@@ -33,15 +33,25 @@ cp "byte-buddy-fuzz/target/byte-buddy-fuzz-${VERSION}.jar" "$OUT/byte-buddy-fuzz
 $MVN -Pfuzz -pl byte-buddy-fuzz -DskipTests dependency:copy-dependencies \
   -DincludeScope=runtime -DoutputDirectory="$OUT"
 
-# Generate a launcher per harness. jazzer_driver and jazzer_agent_deploy.jar are seeded into $OUT by the base image, and
-# the "$this_dir/*" class path entry picks up byte-buddy-fuzz.jar together with all copied runtime dependencies.
+# Generate a launcher per harness. jazzer_driver and jazzer_agent_deploy.jar are seeded into $OUT by the base image. The
+# class path names byte-buddy-fuzz.jar and every copied runtime dependency explicitly: Jazzer does not expand a "*"
+# wildcard, and its class path scan fails if the class path also covers Jazzer's own jars.
+RUNTIME_CLASSPATH=""
+for jar in "$OUT"/*.jar; do
+  case "$(basename "$jar")" in
+    jazzer_*) ;;
+    *) RUNTIME_CLASSPATH="${RUNTIME_CLASSPATH}:\$this_dir/$(basename "$jar")" ;;
+  esac
+done
+RUNTIME_CLASSPATH="${RUNTIME_CLASSPATH#:}"
 for class in ClassGenerationFuzzer ClassFileParsingFuzzer; do
   cat > "$OUT/${class}" <<EOF
 #!/bin/bash
+# LLVMFuzzerTestOneInput: OSS-Fuzz and ClusterFuzzLite recognize a JVM fuzzer launcher by this marker.
 this_dir=\$(dirname "\$0")
 LD_LIBRARY_PATH="\$JVM_LD_LIBRARY_PATH":\$this_dir \\
   \$this_dir/jazzer_driver --agent_path=\$this_dir/jazzer_agent_deploy.jar \\
-  --cp="\$this_dir/*" \\
+  --cp="${RUNTIME_CLASSPATH}" \\
   --target_class=net.bytebuddy.fuzz.${class} \\
   --jvm_args="-Xmx2048m:-Xss1024k" \\
   "\$@"

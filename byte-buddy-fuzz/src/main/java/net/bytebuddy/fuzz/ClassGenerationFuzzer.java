@@ -62,7 +62,7 @@ public final class ClassGenerationFuzzer {
     public static void fuzzerTestOneInput(FuzzedDataProvider data) {
         ClassFileVersion classFileVersion;
         try {
-            classFileVersion = ClassFileVersion.ofJavaVersion(data.consumeInt(5, ClassFileVersion.latest().getJavaVersion()));
+            classFileVersion = ClassFileVersion.ofJavaVersion(data.consumeInt(5, ClassFileVersion.ofThisVm().getJavaVersion()));
         } catch (IllegalArgumentException ignored) {
             return; // An unsupported class file version is a legitimate, well-defined rejection.
         }
