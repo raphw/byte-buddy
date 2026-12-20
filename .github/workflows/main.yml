@@ -82,6 +82,9 @@ jobs:
           cache: maven
       - name: Build project
         run: ./mvnw verify -Pintegration -Pjava${{ matrix.java }}
+        env:
+          # JDK 9 and 10 miscompile with AVX-512 on newer CPUs; restrict them to AVX2.
+          JAVA_TOOL_OPTIONS: ${{ matrix.java < 11 && '-XX:UseAVX=2' || '' }}
   hotspot-32:
     name: HotSpot (32 bit)
     strategy:
