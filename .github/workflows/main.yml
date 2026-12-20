@@ -106,7 +106,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        java: [ 6, 7 ]
+        include:
+          - java: 6
+            archive: zulu6.22.0.3-jdk6.0.119-linux_x64.tar.gz
+            sha256: dd4765b45d9f1fc319a6e5be0bbc79371582daa8fd77872d51072f16deca2625
+          - java: 7
+            archive: zulu7.56.0.11-ca-jdk7.0.352-linux_x64.tar.gz
+            sha256: 8a7387c1ed151474301b6553c6046f865dc6c1e1890bcf106acc2780c55727c8
     runs-on: ubuntu-24.04
     needs: [ extended ]
     steps:
@@ -116,10 +122,15 @@ jobs:
           path: ~/.m2/repository
           key: ${{ runner.os }}-legacy-maven-${{ hashFiles('**/pom.xml') }}
           restore-keys: ${{ runner.os }}-legacy-maven-
+      - name: Download JDK
+        run: |
+          curl -sSfL --retry 3 -o "${RUNNER_TEMP}/${{ matrix.archive }}" "https://cdn.azul.com/zulu/bin/${{ matrix.archive }}"
+          echo "${{ matrix.sha256 }}  ${RUNNER_TEMP}/${{ matrix.archive }}" | sha256sum -c -
       - uses: actions/setup-java@1bcf9fb12cf4aa7d266a90ae39939e61372fe520 # v5.4.0
         with:
           java-version: ${{ matrix.java }}
-          distribution: zulu
+          distribution: jdkfile
+          jdkFile: ${{ runner.temp }}/${{ matrix.archive }}
           architecture: x64
       - name: Build project
         run: ./mvnw -s .mvn/nossl.settings.xml verify -Pintegration -Pjava${{ matrix.java }}
