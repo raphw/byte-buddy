@@ -917,6 +917,25 @@ public class ElementMatchersTest {
     }
 
     @Test
+    @JavaVersionRule.Enforce(8)
+    public void testIsDefaultMethodStaticInterfaceMethod() throws Exception {
+        assertThat(ElementMatchers.isDefaultMethod()
+                .matches(new MethodDescription.ForLoadedMethod(Class.forName("java.util.Comparator").getMethod("naturalOrder"))), is(false));
+    }
+
+    @Test
+    public void testIsDefaultMethodNonVirtualInterfaceMethod() throws Exception {
+        TypeDescription interfaceType = TypeDescription.ForLoadedType.of(Runnable.class);
+        assertThat(ElementMatchers.isDefaultMethod().matches(new MethodDescription.Latent(interfaceType,
+                new MethodDescription.Token(FOO, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, TypeDescription.Generic.OfNonGenericType.ForLoadedType.of(void.class)))), is(false));
+        assertThat(ElementMatchers.isDefaultMethod().matches(new MethodDescription.Latent(interfaceType,
+                new MethodDescription.Token(FOO, Opcodes.ACC_PRIVATE, TypeDescription.Generic.OfNonGenericType.ForLoadedType.of(void.class)))), is(false));
+        assertThat(ElementMatchers.isDefaultMethod().matches(new MethodDescription.Latent.TypeInitializer(interfaceType)), is(false));
+        assertThat(ElementMatchers.isDefaultMethod().matches(new MethodDescription.Latent(interfaceType,
+                new MethodDescription.Token(FOO, Opcodes.ACC_PUBLIC, TypeDescription.Generic.OfNonGenericType.ForLoadedType.of(void.class)))), is(true));
+    }
+
+    @Test
     public void testSortIsTypeInitializer() throws Exception {
         assertThat(ElementMatchers.isTypeInitializer()
                 .matches(new MethodDescription.ForLoadedMethod(Object.class.getDeclaredMethod("toString"))), is(false));

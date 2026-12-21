@@ -200,7 +200,8 @@ public interface MethodDescription extends TypeVariableSource,
     int getStackSize();
 
     /**
-     * Checks if this method represents a default (defender) method.
+     * Checks if this method represents a default (defender) method, i.e. a non-abstract instance method of an interface
+     * that is neither private nor a bridge method. Static interface methods are not default methods.
      *
      * @return {@code true} if this method is a default method.
      */
@@ -646,7 +647,7 @@ public interface MethodDescription extends TypeVariableSource,
          * {@inheritDoc}
          */
         public boolean isDefaultMethod() {
-            return !isAbstract() && !isBridge() && getDeclaringType().isInterface();
+            return !isAbstract() && !isBridge() && !isStatic() && !isPrivate() && getDeclaringType().isInterface();
         }
 
         /**
