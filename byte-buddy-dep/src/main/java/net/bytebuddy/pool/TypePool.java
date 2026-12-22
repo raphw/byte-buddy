@@ -1057,6 +1057,34 @@ public interface TypePool {
         }
 
         /**
+         * Translates a type path that is read from a class file to its string representation. ASM does not validate the steps
+         * of a type path, as a malformed class file can declare unknown steps, but fails with an {@link AssertionError} if the
+         * string representation of such a path is requested.
+         *
+         * @param typePath The type path to translate or {@code null} if the path is empty.
+         * @return The type path's string representation.
+         * @throws IllegalStateException If the type path contains an unknown step.
+         */
+        private static String toTypePath(@MaybeNull TypePath typePath) {
+            if (typePath == null) {
+                return LazyTypeDescription.GenericTypeToken.EMPTY_TYPE_PATH;
+            }
+            for (int index = 0; index < typePath.getLength(); index++) {
+                int step = typePath.getStep(index);
+                switch (step) {
+                    case TypePath.ARRAY_ELEMENT:
+                    case TypePath.INNER_TYPE:
+                    case TypePath.WILDCARD_BOUND:
+                    case TypePath.TYPE_ARGUMENT:
+                        break;
+                    default:
+                        throw new IllegalStateException("Malformed type path in class file, unknown step: " + step);
+                }
+            }
+            return typePath.toString();
+        }
+
+        /**
          * Determines the granularity of the class file parsing that is conducted by a {@link net.bytebuddy.pool.TypePool.Default}.
          */
         public enum ReaderMode {
@@ -1810,9 +1838,7 @@ public interface TypePool {
                      */
                     protected ForTypeVariable(String descriptor, @MaybeNull TypePath typePath) {
                         super(descriptor);
-                        this.typePath = typePath == null
-                                ? LazyTypeDescription.GenericTypeToken.EMPTY_TYPE_PATH
-                                : typePath.toString();
+                        this.typePath = toTypePath(typePath);
                     }
 
                     @Override

@@ -7,6 +7,8 @@ import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
+import org.objectweb.asm.TypePath;
+import org.objectweb.asm.TypeReference;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -91,5 +93,31 @@ public class TypePoolDefaultMalformedDescriptorTest {
         annotationVisitor.visitEnd();
         classWriter.visitEnd();
         describe(classWriter.toByteArray());
+    }
+
+    private static byte[] ofTypeAnnotation(int step) {
+        ClassWriter classWriter = classWriter(Opcodes.V1_8);
+        classWriter.visitTypeAnnotation(TypeReference.newSuperTypeReference(-1).getValue(),
+                TypePath.fromString("*"),
+                "Lnet/bytebuddy/test/Annotation;",
+                true).visitEnd();
+        classWriter.visitEnd();
+        byte[] classFile = classWriter.toByteArray();
+        // The class file ends with the type annotation: path length, step, argument, type index and number of values.
+        int index = classFile.length - 6;
+        assertThat(classFile[index - 1], is((byte) 1));
+        assertThat(classFile[index], is((byte) TypePath.WILDCARD_BOUND));
+        classFile[index] = (byte) step;
+        return classFile;
+    }
+
+    @Test
+    public void testTypeAnnotationOfKnownTypePathIsResolved() throws Exception {
+        assertThat(describe(ofTypeAnnotation(TypePath.TYPE_ARGUMENT)).getName(), is(TYPE_NAME));
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void testTypeAnnotationOfUnknownTypePathIsRejected() throws Exception {
+        describe(ofTypeAnnotation(TypePath.TYPE_ARGUMENT + 1));
     }
 }
