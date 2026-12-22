@@ -647,7 +647,7 @@ public interface MethodDescription extends TypeVariableSource,
          * {@inheritDoc}
          */
         public boolean isDefaultMethod() {
-            return !isAbstract() && !isBridge() && !isStatic() && !isPrivate() && getDeclaringType().isInterface();
+            return isVirtual() && !isAbstract() && !isBridge() && getDeclaringType().isInterface();
         }
 
         /**
