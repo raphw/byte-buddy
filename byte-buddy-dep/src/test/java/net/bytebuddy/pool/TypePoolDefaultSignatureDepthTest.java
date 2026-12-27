@@ -31,6 +31,8 @@ public class TypePoolDefaultSignatureDepthTest {
 
     private static final int EXCESSIVE_PARAMETERIZED_DEPTH = 12000;
 
+    private static final int EXCESSIVE_INNER_CLASS_DEPTH = 30000;
+
     private static String arraySignature(int depth) {
         StringBuilder signature = new StringBuilder();
         for (int index = 0; index < depth - 1; index++) {
@@ -57,6 +59,14 @@ public class TypePoolDefaultSignatureDepthTest {
 
     private static String excessiveParameterizedSignature() {
         return parameterizedSignature(EXCESSIVE_PARAMETERIZED_DEPTH, "A");
+    }
+
+    private static String innerClassSignature(int depth, String argument) {
+        StringBuilder signature = new StringBuilder("LA<*>");
+        for (int index = 0; index < depth; index++) {
+            signature.append(".B");
+        }
+        return signature.append('<').append(argument).append(">;").toString();
     }
 
     private static TypeDescription describe(byte[] classFile) {
@@ -136,6 +146,38 @@ public class TypePoolDefaultSignatureDepthTest {
     @Test
     public void testFieldParameterizedSignatureOfExcessiveDepth() throws Exception {
         FieldDescription fieldDescription = ofField(excessiveParameterizedSignature()).getDeclaredFields().getOnly();
+        assertMalformed(fieldDescription.getType());
+    }
+
+    @Test
+    public void testFieldInnerClassSignatureAtMaximumDepth() throws Exception {
+        FieldDescription fieldDescription = ofField(innerClassSignature(TypePool.Default.SIGNATURE_DEPTH, "*")).getDeclaredFields().getOnly();
+        assertThat(fieldDescription.getType().getSort(), is(TypeDefinition.Sort.PARAMETERIZED));
+    }
+
+    @Test
+    public void testFieldInnerClassSignatureAboveMaximumDepth() throws Exception {
+        FieldDescription fieldDescription = ofField(innerClassSignature(TypePool.Default.SIGNATURE_DEPTH + 1, "*")).getDeclaredFields().getOnly();
+        assertMalformed(fieldDescription.getType());
+    }
+
+    @Test
+    public void testFieldInnerClassSignatureOfExcessiveDepth() throws Exception {
+        FieldDescription fieldDescription = ofField(innerClassSignature(EXCESSIVE_INNER_CLASS_DEPTH, "*")).getDeclaredFields().getOnly();
+        assertMalformed(fieldDescription.getType());
+    }
+
+    @Test
+    public void testFieldInnerClassSignatureOfCumulatedDepthAtMaximumDepth() throws Exception {
+        FieldDescription fieldDescription = ofField(innerClassSignature(TypePool.Default.SIGNATURE_DEPTH - 2,
+                innerClassSignature(1, "*"))).getDeclaredFields().getOnly();
+        assertThat(fieldDescription.getType().getSort(), is(TypeDefinition.Sort.PARAMETERIZED));
+    }
+
+    @Test
+    public void testFieldInnerClassSignatureOfCumulatedDepthAboveMaximumDepth() throws Exception {
+        FieldDescription fieldDescription = ofField(innerClassSignature(TypePool.Default.SIGNATURE_DEPTH - 2,
+                innerClassSignature(2, "*"))).getDeclaredFields().getOnly();
         assertMalformed(fieldDescription.getType());
     }
 

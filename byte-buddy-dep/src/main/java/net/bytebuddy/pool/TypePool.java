@@ -1042,7 +1042,8 @@ public interface TypePool {
         }
 
         /**
-         * Validates that a descriptor that is read from a class file does not describe a method. Other malformations are only discovered when the type is resolved.
+         * Validates that a descriptor that is read from a class file does not describe a method. Other malformations are only
+         * discovered when the type is resolved.
          *
          * @param descriptor The descriptor to validate.
          * @return The supplied descriptor.
@@ -2474,6 +2475,12 @@ public interface TypePool {
             private IncompleteToken incompleteToken;
 
             /**
+             * The number of inner class types that were visited for the current type. As the token of an inner class
+             * type refers to the token of its outer type, any such type adds to the nesting depth.
+             */
+            private int innerClassDepth;
+
+            /**
              * Creates a new generic type extractor for a type that is not nested within another type.
              *
              * @param genericTypeRegistrant The target to receive the complete type.
@@ -2535,7 +2542,10 @@ public interface TypePool {
              * {@inheritDoc}
              */
             public void visitInnerClassType(String name) {
-                incompleteToken = new IncompleteToken.ForInnerClass(name, incompleteToken, depth);
+                if (depth + ++innerClassDepth > SIGNATURE_DEPTH) {
+                    throw new IllegalStateException("Generic signature exceeds maximum nesting depth of " + SIGNATURE_DEPTH);
+                }
+                incompleteToken = new IncompleteToken.ForInnerClass(name, incompleteToken, depth + innerClassDepth);
             }
 
             /**
