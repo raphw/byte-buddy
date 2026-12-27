@@ -2844,7 +2844,7 @@ public interface TypePool {
                      * {@inheritDoc}
                      */
                     public boolean isParameterized() {
-                        return !parameters.isEmpty() || !outerTypeToken.isParameterized();
+                        return !parameters.isEmpty() || outerTypeToken.isParameterized();
                     }
 
                     /**
@@ -4022,9 +4022,10 @@ public interface TypePool {
                  * Returns the type path prefix that needs to be appended to the existing type path before any further navigation on the parameterized
                  * type. This method must only be called on type tokens that represent parameterized type
                  *
+                 * @param typePool The type pool to use.
                  * @return A type path segment that needs to be appended to the base type path before any further navigation on the parameterized type.
                  */
-                String getTypePathPrefix();
+                String getTypePathPrefix(TypePool typePool);
 
                 /**
                  * Represents a generic type token for a formal type variable.
@@ -4164,7 +4165,7 @@ public interface TypePool {
                     /**
                      * {@inheritDoc}
                      */
-                    public String getTypePathPrefix() {
+                    public String getTypePathPrefix(TypePool typePool) {
                         throw new IllegalStateException("A primitive type cannot be the owner of a nested type: " + this);
                     }
 
@@ -4277,7 +4278,7 @@ public interface TypePool {
                     /**
                      * {@inheritDoc}
                      */
-                    public String getTypePathPrefix() {
+                    public String getTypePathPrefix(TypePool typePool) {
                         throw new IllegalStateException("An unbound wildcard cannot be the owner of a nested type: " + this);
                     }
 
@@ -4522,8 +4523,11 @@ public interface TypePool {
                             @MaybeNull
                             public Generic getOwnerType() {
                                 TypeDescription declaringType = typeDescription.getDeclaringType();
-                                return declaringType == null
-                                        ? Generic.UNDEFINED
+                                if (declaringType == null) {
+                                    return Generic.UNDEFINED;
+                                }
+                                return typeDescription.isStatic() // The type path of a static type does not include its declaring type.
+                                        ? declaringType.asGenericType()
                                         : new RawAnnotatedType(typePool, typePath, annotationTokens, declaringType);
                             }
 
@@ -5136,7 +5140,7 @@ public interface TypePool {
                     /**
                      * {@inheritDoc}
                      */
-                    public String getTypePathPrefix() {
+                    public String getTypePathPrefix(TypePool typePool) {
                         throw new IllegalStateException("A non-generic type cannot be the owner of a nested type: " + this);
                     }
                 }
@@ -5184,7 +5188,7 @@ public interface TypePool {
                     /**
                      * {@inheritDoc}
                      */
-                    public String getTypePathPrefix() {
+                    public String getTypePathPrefix(TypePool typePool) {
                         throw new IllegalStateException("A type variable cannot be the owner of a nested type: " + this);
                     }
 
@@ -5566,7 +5570,7 @@ public interface TypePool {
                     /**
                      * {@inheritDoc}
                      */
-                    public String getTypePathPrefix() {
+                    public String getTypePathPrefix(TypePool typePool) {
                         throw new IllegalStateException("A generic array type cannot be the owner of a nested type: " + this);
                     }
 
@@ -5677,7 +5681,7 @@ public interface TypePool {
                     /**
                      * {@inheritDoc}
                      */
-                    public String getTypePathPrefix() {
+                    public String getTypePathPrefix(TypePool typePool) {
                         throw new IllegalStateException("A lower bound wildcard cannot be the owner of a nested type: " + this);
                     }
 
@@ -5795,7 +5799,7 @@ public interface TypePool {
                     /**
                      * {@inheritDoc}
                      */
-                    public String getTypePathPrefix() {
+                    public String getTypePathPrefix(TypePool typePool) {
                         throw new IllegalStateException("An upper bound wildcard cannot be the owner of a nested type: " + this);
                     }
 
@@ -5920,8 +5924,28 @@ public interface TypePool {
                     /**
                      * {@inheritDoc}
                      */
-                    public String getTypePathPrefix() {
-                        return String.valueOf(INNER_CLASS_PATH);
+                    public String getTypePathPrefix(TypePool typePool) {
+                        return toInnerClassPath(typePool, name) + INNER_CLASS_PATH;
+                    }
+
+                    /**
+                     * Resolves the type path that leads to a type from its outermost type, which includes a step for any inner class.
+                     * If a type cannot be resolved, it is assumed that it is not an inner class.
+                     *
+                     * @param typePool The type pool to use.
+                     * @param name     The name of the type.
+                     * @return The type path to the type of the given name.
+                     */
+                    private static String toInnerClassPath(TypePool typePool, String name) {
+                        TypePool.Resolution resolution = typePool.describe(name);
+                        if (!resolution.isResolved()) {
+                            return EMPTY_TYPE_PATH;
+                        }
+                        StringBuilder typePath = new StringBuilder();
+                        for (int index = 0; index < resolution.resolve().getInnerClassCount(); index++) {
+                            typePath.append(INNER_CLASS_PATH);
+                        }
+                        return typePath.toString();
                     }
 
                     /**
@@ -5971,8 +5995,8 @@ public interface TypePool {
                         /**
                          * {@inheritDoc}
                          */
-                        public String getTypePathPrefix() {
-                            return ownerTypeToken.getTypePathPrefix() + INNER_CLASS_PATH;
+                        public String getTypePathPrefix(TypePool typePool) {
+                            return ownerTypeToken.getTypePathPrefix(typePool) + INNER_CLASS_PATH;
                         }
 
                         /**
@@ -6060,7 +6084,7 @@ public interface TypePool {
                              * {@inheritDoc}
                              */
                             public TypeList.Generic getTypeArguments() {
-                                return new LazyTokenList(typePool, typeVariableSource, typePath + ownerTypeToken.getTypePathPrefix(), annotationTokens, parameterTypeTokens);
+                                return new LazyTokenList(typePool, typeVariableSource, typePath + ownerTypeToken.getTypePathPrefix(typePool), annotationTokens, parameterTypeTokens);
                             }
 
                             /**
@@ -6075,7 +6099,7 @@ public interface TypePool {
                              * {@inheritDoc}
                              */
                             public AnnotationList getDeclaredAnnotations() {
-                                return LazyAnnotationDescription.asListOfNullable(typePool, annotationTokens.get(typePath + ownerTypeToken.getTypePathPrefix()));
+                                return LazyAnnotationDescription.asListOfNullable(typePool, annotationTokens.get(typePath + ownerTypeToken.getTypePathPrefix(typePool)));
                             }
                         }
                     }
@@ -6154,7 +6178,7 @@ public interface TypePool {
                             if (typeDescription.getTypeVariables().size() != parameterTypeTokens.size()) {
                                 throw new MalformedParameterizedTypeException();
                             }
-                            return new LazyTokenList(typePool, typeVariableSource, typePath, annotationTokens, parameterTypeTokens);
+                            return new LazyTokenList(typePool, typeVariableSource, getTypePath(), annotationTokens, parameterTypeTokens);
                         }
 
                         /**
@@ -6167,16 +6191,31 @@ public interface TypePool {
                                 throw new MalformedParameterizedTypeException();
                             }
                             TypeDescription ownerType = typeDescription.getEnclosingType();
-                            return ownerType == null
-                                    ? Generic.UNDEFINED
-                                    : ownerType.asGenericType();
+                            if (ownerType == null) {
+                                return Generic.UNDEFINED;
+                            }
+                            return typeDescription.isInnerClass()
+                                    ? new Resolution.Raw.RawAnnotatedType(typePool, typePath, annotationTokens, ownerType)
+                                    : ownerType.asGenericType(); // The type path of a static or local type does not include its owner.
                         }
 
                         /**
                          * {@inheritDoc}
                          */
                         public AnnotationList getDeclaredAnnotations() {
-                            return LazyAnnotationDescription.asListOfNullable(typePool, annotationTokens.get(typePath));
+                            return LazyAnnotationDescription.asListOfNullable(typePool, annotationTokens.get(getTypePath()));
+                        }
+
+                        /**
+                         * Returns the type path of this type, including the steps to an inner class. The raw type is only resolved
+                         * if any type annotations are present.
+                         *
+                         * @return This type's type path.
+                         */
+                        private String getTypePath() {
+                            return annotationTokens.isEmpty()
+                                    ? typePath
+                                    : typePath + toInnerClassPath(typePool, name);
                         }
                     }
                 }

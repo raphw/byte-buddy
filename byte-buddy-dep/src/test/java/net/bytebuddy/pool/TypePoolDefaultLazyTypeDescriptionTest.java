@@ -34,37 +34,37 @@ public class TypePoolDefaultLazyTypeDescriptionTest {
 
     @Test(expected = IllegalStateException.class)
     public void testCannotResolveTypePathPrefixForPrimitiveType() throws Exception {
-        TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.VOID.getTypePathPrefix();
+        TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.VOID.getTypePathPrefix(typePool);
     }
 
     @Test(expected = IllegalStateException.class)
     public void testCannotResolveTypePathPrefixForRawType() throws Exception {
-        new TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForRawType(FOO).getTypePathPrefix();
+        new TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForRawType(FOO).getTypePathPrefix(typePool);
     }
 
     @Test(expected = IllegalStateException.class)
     public void testCannotResolveTypePathPrefixForTypeVariable() throws Exception {
-        new TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForTypeVariable(FOO).getTypePathPrefix();
+        new TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForTypeVariable(FOO).getTypePathPrefix(typePool);
     }
 
     @Test(expected = IllegalStateException.class)
     public void testCannotResolveTypePathPrefixForGenericArray() throws Exception {
-        new TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForGenericArray(genericTypeToken).getTypePathPrefix();
+        new TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForGenericArray(genericTypeToken).getTypePathPrefix(typePool);
     }
 
     @Test(expected = IllegalStateException.class)
     public void testCannotResolveTypePathPrefixForUnboundWildcard() throws Exception {
-        TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForUnboundWildcard.INSTANCE.getTypePathPrefix();
+        TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForUnboundWildcard.INSTANCE.getTypePathPrefix(typePool);
     }
 
     @Test(expected = IllegalStateException.class)
     public void testCannotResolveTypePathPrefixForLowerBoundWildcard() throws Exception {
-        new TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForLowerBoundWildcard(genericTypeToken).getTypePathPrefix();
+        new TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForLowerBoundWildcard(genericTypeToken).getTypePathPrefix(typePool);
     }
 
     @Test(expected = IllegalStateException.class)
     public void testCannotResolveTypePathPrefixForUpperBoundWildcard() throws Exception {
-        new TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForUpperBoundWildcard(genericTypeToken).getTypePathPrefix();
+        new TypePool.Default.LazyTypeDescription.GenericTypeToken.ForPrimitiveType.ForUpperBoundWildcard(genericTypeToken).getTypePathPrefix(typePool);
     }
 
     @Test(expected = IllegalStateException.class)
