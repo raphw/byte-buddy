@@ -5,6 +5,7 @@ import net.bytebuddy.dynamic.ClassFileLocator;
 import org.junit.Test;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.TypePath;
@@ -24,6 +25,8 @@ public class TypePoolDefaultMalformedDescriptorTest {
     private static final String OBJECT_DESCRIPTOR = "Ljava/lang/Object;";
 
     private static final String METHOD_DESCRIPTOR = "(Ljava/lang/String;)V";
+
+    private static final String METHOD_ARRAY_DESCRIPTOR = "[" + METHOD_DESCRIPTOR;
 
     private static TypeDescription describe(byte[] classFile) {
         return TypePool.Default.of(new ClassFileLocator.Compound(
@@ -119,5 +122,56 @@ public class TypePoolDefaultMalformedDescriptorTest {
     @Test(expected = IllegalStateException.class)
     public void testTypeAnnotationOfUnknownTypePathIsRejected() throws Exception {
         describe(ofTypeAnnotation(TypePath.TYPE_ARGUMENT + 1));
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void testTypeNameOfMethodArrayTypeIsRejected() throws Exception {
+        ClassWriter classWriter = new ClassWriter(0);
+        classWriter.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, METHOD_ARRAY_DESCRIPTOR, null, "java/lang/Object", null);
+        classWriter.visitEnd();
+        describe(classWriter.toByteArray());
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void testNestHostOfMethodArrayTypeIsRejected() throws Exception {
+        ClassWriter classWriter = classWriter(Opcodes.V11);
+        classWriter.visitNestHost(METHOD_ARRAY_DESCRIPTOR);
+        classWriter.visitEnd();
+        describe(classWriter.toByteArray());
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void testNestMemberOfMethodArrayTypeIsRejected() throws Exception {
+        ClassWriter classWriter = classWriter(Opcodes.V11);
+        classWriter.visitNestMember(METHOD_ARRAY_DESCRIPTOR);
+        classWriter.visitEnd();
+        describe(classWriter.toByteArray());
+    }
+
+    private static byte[] ofAnnotationDefault(String descriptor) {
+        ClassWriter classWriter = classWriter(Opcodes.V1_8);
+        MethodVisitor methodVisitor = classWriter.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, FOO, descriptor, null, null);
+        AnnotationVisitor annotationVisitor = methodVisitor.visitAnnotationDefault();
+        annotationVisitor.visitArray(null).visitEnd();
+        annotationVisitor.visitEnd();
+        methodVisitor.visitEnd();
+        classWriter.visitEnd();
+        return classWriter.toByteArray();
+    }
+
+    @Test
+    public void testAnnotationDefaultOfArrayTypeIsResolved() throws Exception {
+        assertThat(describe(ofAnnotationDefault("()[Ljava/lang/String;")).getDeclaredMethods().getOnly().getReturnType().asErasure(),
+                is(TypeDescription.ForLoadedType.of(String[].class)));
+    }
+
+    @Test(expected = IllegalStateException.class)
+    public void testAnnotationDefaultOfMethodArrayTypeIsRejected() throws Exception {
+        describe(ofAnnotationDefault("()" + METHOD_ARRAY_DESCRIPTOR));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testAnnotationDefaultOfMethodTypeIsRejected() throws Exception {
+        describe(ofAnnotationDefault("()" + METHOD_DESCRIPTOR));
     }
 }

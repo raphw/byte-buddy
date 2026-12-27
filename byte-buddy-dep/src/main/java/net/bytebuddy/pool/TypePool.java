@@ -1025,31 +1025,30 @@ public interface TypePool {
         }
 
         /**
-         * Validates that a type that is read from a class file is a field type, i.e. a primitive, array or object type, or
-         * {@code void}. ASM accepts the descriptor of a method in place of a field type, as a malformed class file can declare
-         * it, but fails with an {@link AssertionError} if the name or size of such a type is requested later.
+         * Validates that a type that is read from a class file is neither a method type nor an array of a method type. ASM
+         * accepts the descriptor of a method in place of any other type, as a malformed class file can declare it, but fails
+         * with an {@link AssertionError} if the name or size of such a type is requested later.
          *
          * @param type       The type to validate.
          * @param descriptor The descriptor from which the type was read, for the exception message.
          * @return The supplied type.
-         * @throws IllegalStateException If the supplied type is not a field type.
+         * @throws IllegalStateException If the supplied type is a method type or an array of a method type.
          */
-        private static Type toFieldType(Type type, String descriptor) {
-            if (type.getSort() == Type.METHOD) {
+        private static Type requireNonMethodType(Type type, String descriptor) {
+            if ((type.getSort() == Type.ARRAY ? type.getElementType() : type).getSort() == Type.METHOD) {
                 throw new IllegalStateException("Malformed type descriptor in class file: " + descriptor);
             }
             return type;
         }
 
         /**
-         * Validates that a descriptor that is read from a class file does not describe a method, where a field type is
-         * expected. Other malformations are only discovered when the type is resolved.
+         * Validates that a descriptor that is read from a class file does not describe a method. Other malformations are only discovered when the type is resolved.
          *
          * @param descriptor The descriptor to validate.
          * @return The supplied descriptor.
          * @throws IllegalStateException If the supplied descriptor describes a method.
          */
-        private static String toFieldDescriptor(String descriptor) {
+        private static String requireNonMethodDescriptor(String descriptor) {
             if (descriptor.length() > 0 && descriptor.charAt(0) == '(') {
                 throw new IllegalStateException("Malformed type descriptor in class file: " + descriptor);
             }
@@ -2230,7 +2229,7 @@ public interface TypePool {
                  * @param methodDescriptor The method descriptor to resolve.
                  */
                 public ForArrayType(String methodDescriptor) {
-                    String arrayType = Type.getMethodType(methodDescriptor).getReturnType().getClassName();
+                    String arrayType = requireNonMethodType(Type.getMethodType(methodDescriptor).getReturnType(), methodDescriptor).getClassName();
                     componentType = arrayType.substring(0, arrayType.length() - 2);
                 }
 
@@ -3451,7 +3450,7 @@ public interface TypePool {
                 this.typePool = typePool;
                 this.actualModifiers = actualModifiers & ~Opcodes.ACC_SUPER;
                 this.modifiers = modifiers & ~(Opcodes.ACC_SUPER | Opcodes.ACC_DEPRECATED);
-                this.name = Type.getObjectType(name).getClassName();
+                this.name = requireNonMethodType(Type.getObjectType(name), name).getClassName();
                 this.superClassDescriptor = superClassInternalName == null
                         ? NO_TYPE
                         : Type.getObjectType(superClassInternalName).getDescriptor();
@@ -3475,10 +3474,10 @@ public interface TypePool {
                 this.anonymousType = anonymousType;
                 nestHost = nestHostInternalName == null
                         ? NO_TYPE
-                        : Type.getObjectType(nestHostInternalName).getClassName();
+                        : requireNonMethodType(Type.getObjectType(nestHostInternalName), nestHostInternalName).getClassName();
                 nestMembers = new ArrayList<String>(nestMemberInternalNames.size());
                 for (String nestMemberInternalName : nestMemberInternalNames) {
-                    nestMembers.add(Type.getObjectType(nestMemberInternalName).getClassName());
+                    nestMembers.add(requireNonMethodType(Type.getObjectType(nestMemberInternalName), nestMemberInternalName).getClassName());
                 }
                 this.superClassAnnotationTokens = superClassAnnotationTokens;
                 this.interfaceAnnotationTokens = interfaceAnnotationTokens;
@@ -9325,7 +9324,7 @@ public interface TypePool {
 
             @Override
             public FieldVisitor visitField(int modifiers, String internalName, String descriptor, @MaybeNull String genericSignature, @MaybeNull Object value) {
-                return new FieldExtractor(modifiers & REAL_MODIFIER_MASK, internalName, toFieldDescriptor(descriptor), genericSignature);
+                return new FieldExtractor(modifiers & REAL_MODIFIER_MASK, internalName, requireNonMethodDescriptor(descriptor), genericSignature);
             }
 
             @Override
@@ -9353,7 +9352,7 @@ public interface TypePool {
 
             @Override
             public RecordComponentVisitor visitRecordComponent(String name, String descriptor, @MaybeNull String signature) {
-                return new RecordComponentExtractor(name, toFieldDescriptor(descriptor), signature);
+                return new RecordComponentExtractor(name, requireNonMethodDescriptor(descriptor), signature);
             }
 
             @Override
@@ -9457,7 +9456,7 @@ public interface TypePool {
                 @Override
                 public void visit(String name, Object value) {
                     if (value instanceof Type) {
-                        Type type = toFieldType((Type) value, ((Type) value).getDescriptor());
+                        Type type = requireNonMethodType((Type) value, ((Type) value).getDescriptor());
                         annotationRegistrant.register(name, new LazyTypeDescription.LazyAnnotationValue.ForTypeValue(Default.this, type.getSort() == Type.ARRAY
                                 ? type.getInternalName().replace('/', '.')
                                 : type.getClassName()));
