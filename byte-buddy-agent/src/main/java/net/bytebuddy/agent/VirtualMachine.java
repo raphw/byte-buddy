@@ -2387,6 +2387,11 @@ public interface VirtualMachine {
                 private static final Api API = Api.make();
 
                 /**
+                 * The API to use.
+                 */
+                private final Api api;
+
+                /**
                  * The {@code java.nio.file.SecureDirectoryStream} that represents this folder.
                  */
                 private final Closeable stream;
@@ -2395,10 +2400,12 @@ public interface VirtualMachine {
                  * Creates a new folder for an open directory stream.
                  *
                  * @param location The location of this folder.
+                 * @param api      The API to use.
                  * @param stream   The {@code java.nio.file.SecureDirectoryStream} that represents this folder.
                  */
-                protected ForSecureDirectoryStream(File location, Closeable stream) {
+                private ForSecureDirectoryStream(File location, Api api, Closeable stream) {
                     super(location);
+                    this.api = api;
                     this.stream = stream;
                 }
 
@@ -2431,7 +2438,7 @@ public interface VirtualMachine {
                         stream.close();
                         return null;
                     }
-                    Folder folder = new ForSecureDirectoryStream(root, stream);
+                    Folder folder = new ForSecureDirectoryStream(root, API, stream);
                     for (String name : names) {
                         Folder next;
                         try {
@@ -2455,8 +2462,8 @@ public interface VirtualMachine {
                  */
                 private FileChannel channel(String name, List<?> options, Object attributes) throws IOException {
                     Set<Object> set = new HashSet<Object>(options);
-                    set.add(API.noFollowLinks);
-                    return (FileChannel) Api.invoke(API.newByteChannel, stream, API.toPath(new File(validate(name))), set, attributes);
+                    set.add(api.noFollowLinks);
+                    return (FileChannel) Api.invoke(api.newByteChannel, stream, api.toPath(new File(validate(name))), set, attributes);
                 }
 
                 /**
@@ -2467,17 +2474,18 @@ public interface VirtualMachine {
                  * @throws IOException If an I/O exception occurs.
                  */
                 private Object attributes(String name) throws IOException {
-                    return Api.invoke(API.getFileAttributeView,
+                    return Api.invoke(api.getFileAttributeView,
                             stream,
-                            API.toPath(new File(validate(name))),
-                            API.posixFileAttributeView,
-                            API.linkOptions);
+                            api.toPath(new File(validate(name))),
+                            api.posixFileAttributeView,
+                            api.linkOptions);
                 }
 
                 @Override
+                @SuppressFBWarnings(value = "BC_UNCONFIRMED_CAST_OF_RETURN_VALUE", justification = "A directory stream is always iterable.")
                 protected List<String> list() throws IOException {
                     // A directory stream can only be iterated once such that a new stream is needed.
-                    Closeable stream = (Closeable) Api.invoke(API.openDirectoryStream, this.stream, API.toPath(new File(".")), API.linkOptions);
+                    Closeable stream = (Closeable) Api.invoke(api.openDirectoryStream, this.stream, api.toPath(new File(".")), api.linkOptions);
                     try {
                         List<String> names = new ArrayList<String>();
                         for (Object path : (Iterable<?>) stream) {
@@ -2491,19 +2499,19 @@ public interface VirtualMachine {
 
                 @Override
                 protected Folder open(String name) throws IOException {
-                    return new ForSecureDirectoryStream(new File(location, name), (Closeable) Api.invoke(API.openDirectoryStream,
+                    return new ForSecureDirectoryStream(new File(location, name), api, (Closeable) Api.invoke(api.openDirectoryStream,
                             stream,
-                            API.toPath(new File(validate(name))),
-                            API.linkOptions));
+                            api.toPath(new File(validate(name))),
+                            api.linkOptions));
                 }
 
                 @Override
                 @MaybeNull
                 protected FileChannel create(String name, int permissions) throws IOException {
-                    Object attributes = Array.newInstance(API.fileAttribute, 1);
-                    Array.set(attributes, 0, Api.invoke(API.asFileAttribute, null, API.toPermissions(permissions)));
+                    Object attributes = Array.newInstance(api.fileAttribute, 1);
+                    Array.set(attributes, 0, Api.invoke(api.asFileAttribute, null, api.toPermissions(permissions)));
                     try {
-                        return channel(name, Arrays.asList(API.read, API.write, API.createNew), attributes);
+                        return channel(name, Arrays.asList(api.read, api.write, api.createNew), attributes);
                     } catch (IOException exception) {
                         if (exception.getClass().getName().equals("java.nio.file.FileAlreadyExistsException")) {
                             return null;
@@ -2515,25 +2523,25 @@ public interface VirtualMachine {
                 @Override
                 protected FileChannel access(String name, boolean writable) throws IOException {
                     return channel(name,
-                            writable ? Arrays.asList(API.read, API.write) : Collections.singletonList(API.read),
-                            Array.newInstance(API.fileAttribute, 0));
+                            writable ? Arrays.asList(api.read, api.write) : Collections.singletonList(api.read),
+                            Array.newInstance(api.fileAttribute, 0));
                 }
 
                 @Override
                 protected void setPermissions(String name, int permissions) throws IOException {
-                    Api.invoke(API.setPermissions, attributes(name), API.toPermissions(permissions));
+                    Api.invoke(api.setPermissions, attributes(name), api.toPermissions(permissions));
                 }
 
                 @Override
                 protected void alignOwner(String name) throws IOException {
-                    Object owner = Api.invoke(API.getOwner, Api.invoke(API.getFolderAttributeView, stream, API.posixFileAttributeView));
-                    Api.invoke(API.setOwner, attributes(name), owner);
+                    Object owner = Api.invoke(api.getOwner, Api.invoke(api.getFolderAttributeView, stream, api.posixFileAttributeView));
+                    Api.invoke(api.setOwner, attributes(name), owner);
                 }
 
                 @Override
                 protected void delete(String name, boolean folder) {
                     try {
-                        Api.invoke(folder ? API.deleteDirectory : API.deleteFile, stream, API.toPath(new File(validate(name))));
+                        Api.invoke(folder ? api.deleteDirectory : api.deleteFile, stream, api.toPath(new File(validate(name))));
                     } catch (IOException ignored) {
                         /* do nothing */
                     }
