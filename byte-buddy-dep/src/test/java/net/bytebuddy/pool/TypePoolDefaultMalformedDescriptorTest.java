@@ -174,4 +174,64 @@ public class TypePoolDefaultMalformedDescriptorTest {
     public void testAnnotationDefaultOfMethodTypeIsRejected() throws Exception {
         describe(ofAnnotationDefault("()" + METHOD_DESCRIPTOR));
     }
+
+    @Test
+    public void testArrayOfMaximumArityIsResolved() throws Exception {
+        String descriptor = arrayDescriptor(TypeDescription.ArrayProjection.MAXIMUM_ARITY);
+        TypeDescription field = describe(ofField(descriptor)).getDeclaredFields().getOnly().getType().asErasure();
+        assertThat(field.getName(), is(descriptor));
+        assertThat(field.toString(), is("class " + descriptor));
+        assertThat(describe(ofMethod("()" + descriptor)).getDeclaredMethods().getOnly().getReturnType().asErasure(), is(field));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testFieldOfArrayAboveMaximumArityIsRejected() throws Exception {
+        describe(ofField(arrayDescriptor(TypeDescription.ArrayProjection.MAXIMUM_ARITY + 1))).getDeclaredFields().getOnly().getType().asErasure();
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testMethodReturnTypeOfArrayAboveMaximumArityIsRejected() throws Exception {
+        describe(ofMethod("()" + arrayDescriptor(TypeDescription.ArrayProjection.MAXIMUM_ARITY + 1)))
+                .getDeclaredMethods()
+                .getOnly()
+                .getReturnType()
+                .asErasure();
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testMethodParameterTypeOfArrayAboveMaximumArityIsRejected() throws Exception {
+        describe(ofMethod("(" + arrayDescriptor(TypeDescription.ArrayProjection.MAXIMUM_ARITY + 1) + ")V"))
+                .getDeclaredMethods()
+                .getOnly()
+                .getParameters()
+                .getOnly()
+                .getType()
+                .asErasure();
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testSuperClassOfArrayAboveMaximumArityIsRejected() throws Exception {
+        ClassWriter classWriter = new ClassWriter(0);
+        classWriter.visit(Opcodes.V1_8,
+                Opcodes.ACC_PUBLIC,
+                INTERNAL_NAME,
+                null,
+                arrayDescriptor(TypeDescription.ArrayProjection.MAXIMUM_ARITY + 1),
+                null);
+        classWriter.visitEnd();
+        describe(classWriter.toByteArray()).getSuperClass().asErasure();
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testArrayOfExcessiveArityIsRejected() throws Exception {
+        describe(ofField(arrayDescriptor(60000))).getDeclaredFields().getOnly().getType().toString();
+    }
+
+    private static String arrayDescriptor(int arity) {
+        StringBuilder stringBuilder = new StringBuilder();
+        for (int index = 0; index < arity; index++) {
+            stringBuilder.append('[');
+        }
+        return stringBuilder.append('I').toString();
+    }
 }

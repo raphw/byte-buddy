@@ -645,11 +645,16 @@ public interface TypePool {
                 throw new IllegalArgumentException(name + " contains the illegal character '/'");
             }
             int arity = 0;
-            while (name.startsWith("[")) {
+            while (arity < name.length() && name.charAt(arity) == '[') {
                 arity++;
-                name = name.substring(1);
+            }
+            if (arity > TypeDescription.ArrayProjection.MAXIMUM_ARITY) {
+                throw new IllegalArgumentException("Array type exceeds maximum of "
+                        + TypeDescription.ArrayProjection.MAXIMUM_ARITY
+                        + " dimensions: " + arity);
             }
             if (arity > 0) {
+                name = name.substring(arity);
                 String primitiveName = PRIMITIVE_DESCRIPTORS.get(name);
                 if (primitiveName != null) {
                     name = primitiveName;

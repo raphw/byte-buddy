@@ -9385,6 +9385,11 @@ public interface TypeDescription extends TypeDefinition, ByteCodeElement, TypeVa
     class ArrayProjection extends AbstractBase {
 
         /**
+         * The maximum arity of an array as defined by the Java virtual machine specification.
+         */
+        public static final int MAXIMUM_ARITY = 255;
+
+        /**
          * Modifiers that every array in Java implies.
          */
         private static final int ARRAY_IMPLIED = Opcodes.ACC_FINAL | Opcodes.ACC_ABSTRACT;
@@ -9440,6 +9445,9 @@ public interface TypeDescription extends TypeDefinition, ByteCodeElement, TypeVa
             while (componentType.isArray()) {
                 componentType = componentType.getComponentType();
                 arity++;
+            }
+            if (arity > MAXIMUM_ARITY) {
+                throw new IllegalArgumentException("Arrays cannot have more than " + MAXIMUM_ARITY + " dimensions: " + arity);
             }
             return arity == 0
                     ? componentType

@@ -11,6 +11,8 @@ import java.lang.reflect.Type;
 import java.util.Arrays;
 import java.util.Comparator;
 
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.mockito.Mockito.mock;
 
 public class TypeDescriptionArrayProjectionTest extends AbstractTypeDescriptionTest {
@@ -138,5 +140,23 @@ public class TypeDescriptionArrayProjectionTest extends AbstractTypeDescriptionT
     @JavaVersionRule.Enforce(9)
     public void testTypeAnnotationNonGenericInnerType() throws Exception {
         super.testTypeAnnotationNonGenericInnerType();
+    }
+
+    @Test
+    public void testMaximumArity() throws Exception {
+        TypeDescription typeDescription = TypeDescription.ArrayProjection.of(TypeDescription.ForLoadedType.of(Object.class),
+                TypeDescription.ArrayProjection.MAXIMUM_ARITY);
+        assertThat(typeDescription.getDescriptor().lastIndexOf('['), is(TypeDescription.ArrayProjection.MAXIMUM_ARITY - 1));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testAboveMaximumArity() throws Exception {
+        TypeDescription.ArrayProjection.of(TypeDescription.ForLoadedType.of(Object.class), TypeDescription.ArrayProjection.MAXIMUM_ARITY + 1);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testAboveMaximumArityNested() throws Exception {
+        TypeDescription.ArrayProjection.of(TypeDescription.ArrayProjection.of(TypeDescription.ForLoadedType.of(Object.class),
+                TypeDescription.ArrayProjection.MAXIMUM_ARITY));
     }
 }
