@@ -42,25 +42,34 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.io.UnsupportedEncodingException;
+import java.lang.reflect.Array;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.security.PrivilegedAction;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -1713,70 +1722,67 @@ public interface VirtualMachine {
          */
         public static VirtualMachine attach(String processId, int timeout, Dispatcher dispatcher) throws IOException {
             String temporary = System.getProperty(IBM_TEMPORARY_FOLDER);
-            File directory = temporary == null
+            Folder directory = Folder.of(temporary == null
                     ? new File(dispatcher.getTemporaryFolder(processId), ".com_ibm_tools_attach")
-                    : new File(temporary);
-            long userId = dispatcher.userId();
-            File attachLockFile = new File(directory, "_attachlock");
-            boolean attachLockCreated = attachLockFile.createNewFile();
-            RandomAccessFile attachLock = new RandomAccessFile(attachLockFile, "rw");
+                    : new File(temporary), dispatcher);
             try {
-                if (attachLockCreated || userId == 0 || dispatcher.getOwnerIdOf(attachLockFile) == userId) {
-                    dispatcher.setPermissions(attachLockFile, 0666);
-                }
-                FileLock attachLockLock = attachLock.getChannel().lock();
+                return attach(processId, timeout, dispatcher, directory);
+            } finally {
+                directory.close();
+            }
+        }
+
+        /**
+         * Attaches to the supplied process id. Any content of the attachment folder is possibly controlled by another user. File
+         * locations and user ids that are declared by a virtual machine are therefore not considered.
+         *
+         * @param processId  The process id.
+         * @param timeout    The timeout for establishing the socket connection.
+         * @param dispatcher The connector to use to communicate with the target VM.
+         * @param directory  The attachment folder.
+         * @return A suitable virtual machine implementation.
+         * @throws IOException If an IO exception occurs during establishing the connection.
+         */
+        private static VirtualMachine attach(String processId, int timeout, Dispatcher dispatcher, Folder directory) throws IOException {
+            long userId = dispatcher.userId();
+            FileChannel attachLock = openLockFile(directory, "_attachlock", userId, dispatcher);
+            try {
+                FileLock attachLockLock = attachLock.lock();
                 try {
-                    List<Properties> virtualMachines;
-                    File masterFile = new File(directory, "_master");
-                    boolean masterCreated = masterFile.createNewFile();
-                    RandomAccessFile master = new RandomAccessFile(masterFile, "rw");
+                    Map<String, Properties> virtualMachines = new LinkedHashMap<String, Properties>();
+                    FileChannel master = openLockFile(directory, "_master", userId, dispatcher);
                     try {
-                        if (masterCreated || userId == 0 || dispatcher.getOwnerIdOf(masterFile) == userId) {
-                            dispatcher.setPermissions(masterFile, 0666);
-                        }
-                        FileLock masterLock = master.getChannel().lock();
+                        FileLock masterLock = master.lock();
                         try {
-                            File[] vmFolder = directory.listFiles();
-                            if (vmFolder == null) {
-                                throw new IllegalStateException("No descriptor files found in " + directory);
-                            }
-                            virtualMachines = new ArrayList<Properties>();
-                            for (File aVmFolder : vmFolder) {
-                                if (aVmFolder.isDirectory() && (userId == 0L || dispatcher.getOwnerIdOf(aVmFolder) == userId)) {
-                                    File attachInfo = new File(aVmFolder, "attachInfo");
-                                    if (attachInfo.isFile()) {
-                                        Properties virtualMachine = new Properties();
-                                        FileInputStream inputStream = new FileInputStream(attachInfo);
+                            for (String name : directory.list()) {
+                                File location = new File(directory.location, name);
+                                if (location.isDirectory()
+                                        && new File(location, "attachInfo").isFile()
+                                        && (userId == 0L || dispatcher.getOwnerIdOf(location) == userId)) {
+                                    Properties virtualMachine = new Properties();
+                                    int targetProcessId;
+                                    try {
+                                        Folder folder = directory.open(name);
                                         try {
-                                            virtualMachine.load(inputStream);
+                                            InputStream inputStream = Channels.newInputStream(folder.access("attachInfo", false));
+                                            try {
+                                                virtualMachine.load(inputStream);
+                                            } finally {
+                                                inputStream.close();
+                                            }
                                         } finally {
-                                            inputStream.close();
+                                            folder.close();
                                         }
-                                        int targetProcessId = Integer.parseInt(virtualMachine.getProperty("processId"));
-                                        long targetUserId;
-                                        try {
-                                            targetUserId = Long.parseLong(virtualMachine.getProperty("userUid"));
-                                        } catch (NumberFormatException ignored) {
-                                            targetUserId = 0L;
-                                        }
-                                        if (userId != 0L && targetUserId == 0L) {
-                                            targetUserId = dispatcher.getOwnerIdOf(attachInfo);
-                                        }
-                                        if (targetProcessId == 0L || dispatcher.isExistingProcess(targetProcessId)) {
-                                            virtualMachines.add(virtualMachine);
-                                        } else if (userId == 0L || targetUserId == userId) {
-                                            File[] vmFile = aVmFolder.listFiles();
-                                            if (vmFile != null) {
-                                                for (File aVmFile : vmFile) {
-                                                    if (!aVmFile.delete()) {
-                                                        aVmFile.deleteOnExit();
-                                                    }
-                                                }
-                                            }
-                                            if (!aVmFolder.delete()) {
-                                                aVmFolder.deleteOnExit();
-                                            }
-                                        }
+                                        targetProcessId = Integer.parseInt(virtualMachine.getProperty("processId"));
+                                    } catch (IOException ignored) {
+                                        continue; // The folder was removed, or is not a valid folder of a virtual machine.
+                                    } catch (IllegalArgumentException ignored) {
+                                        continue; // The descriptor is malformed.
+                                    }
+                                    if (targetProcessId == 0L || dispatcher.isExistingProcess(targetProcessId)) {
+                                        virtualMachines.put(name, virtualMachine);
+                                    } else {
+                                        removeStaleFolder(directory, name);
                                     }
                                 }
                             }
@@ -1787,77 +1793,72 @@ public interface VirtualMachine {
                         master.close();
                     }
                     Properties target = null;
-                    for (Properties virtualMachine : virtualMachines) {
+                    for (Properties virtualMachine : virtualMachines.values()) {
                         if (virtualMachine.getProperty("processId").equalsIgnoreCase(processId)) {
                             target = virtualMachine;
                             break;
                         }
                     }
                     if (target == null) {
-                        throw new IllegalStateException("Could not locate target process info in " + directory);
+                        throw new IllegalStateException("Could not locate target process info in " + directory.location);
                     }
                     ServerSocket serverSocket = new ServerSocket(0);
                     try {
                         serverSocket.setSoTimeout(timeout);
-                        File receiver = new File(directory, target.getProperty("vmId"));
                         String key;
                         synchronized (SECURE_RANDOM) {
                             key = Long.toHexString(SECURE_RANDOM.nextLong());
                         }
-                        File reply = new File(receiver, "replyInfo");
-                        long targetUserId;
+                        Folder receiver = directory.open(target.getProperty("vmId"));
                         try {
-                            targetUserId = Long.parseLong(target.getProperty("userUid"));
-                        } catch (NumberFormatException ignored) {
-                            targetUserId = 0L;
-                        }
-                        try {
-                            if (reply.createNewFile()) {
-                                dispatcher.setPermissions(reply, 0600);
+                            receiver.delete("replyInfo", false); // Remove a reply that remains from a previous attachment.
+                            FileChannel reply = receiver.create("replyInfo", 0600);
+                            if (reply == null) {
+                                throw new IllegalStateException("Could not create reply file in " + receiver.location);
                             }
-                            if (userId == 0L && targetUserId != 0L) {
-                                dispatcher.chownFileToUser(reply, targetUserId);
-                            }
-                            FileOutputStream outputStream = new FileOutputStream(reply);
+                            OutputStream outputStream = Channels.newOutputStream(reply);
                             try {
-                                outputStream.write(key.getBytes("UTF-8"));
-                                outputStream.write("\n".getBytes("UTF-8"));
-                                outputStream.write(Long.toString(serverSocket.getLocalPort()).getBytes("UTF-8"));
-                                outputStream.write("\n".getBytes("UTF-8"));
+                                if (userId == 0L) {
+                                    receiver.alignOwner("replyInfo");
+                                }
+                                outputStream.write((key + "\n" + serverSocket.getLocalPort() + "\n").getBytes("UTF-8"));
                             } finally {
                                 outputStream.close();
                             }
-                            Map<RandomAccessFile, FileLock> locks = new HashMap<RandomAccessFile, FileLock>();
+                            Map<FileChannel, FileLock> locks = new HashMap<FileChannel, FileLock>();
                             try {
                                 String pid = Long.toString(dispatcher.pid());
-                                for (Properties virtualMachine : virtualMachines) {
-                                    if (!virtualMachine.getProperty("processId").equalsIgnoreCase(pid)) {
-                                        String attachNotificationSync = virtualMachine.getProperty("attachNotificationSync");
-                                        RandomAccessFile syncFile = new RandomAccessFile(attachNotificationSync == null
-                                                ? new File(directory, "attachNotificationSync")
-                                                : new File(attachNotificationSync), "rw");
+                                for (Map.Entry<String, Properties> entry : virtualMachines.entrySet()) {
+                                    if (!entry.getValue().getProperty("processId").equalsIgnoreCase(pid)) {
+                                        FileChannel syncFile;
                                         try {
-                                            locks.put(syncFile, syncFile.getChannel().lock());
+                                            syncFile = openSyncFile(directory, entry.getValue().getProperty("attachNotificationSync") == null
+                                                    ? null
+                                                    : entry.getKey());
+                                        } catch (IOException ignored) {
+                                            continue; // Another virtual machine must not be able to hinder the attachment.
+                                        }
+                                        try {
+                                            locks.put(syncFile, syncFile.lock());
                                         } catch (IOException ignored) {
                                             syncFile.close();
                                         }
                                     }
                                 }
                                 int notifications = 0;
-                                File[] item = directory.listFiles();
-                                if (item != null) {
-                                    for (File anItem : item) {
-                                        String name = anItem.getName();
-                                        if (!name.startsWith(".trash_")
-                                                && !name.equalsIgnoreCase("_attachlock")
-                                                && !name.equalsIgnoreCase("_master")
-                                                && !name.equalsIgnoreCase("_notifier")) {
-                                            notifications += 1;
-                                        }
+                                for (String name : directory.list()) {
+                                    if (!name.startsWith(".trash_")
+                                            && !name.equalsIgnoreCase("_attachlock")
+                                            && !name.equalsIgnoreCase("_master")
+                                            && !name.equalsIgnoreCase("_notifier")) {
+                                        notifications += 1;
                                     }
                                 }
+                                if (Folder.isSymbolicLink(new File(directory.location, "_notifier"))) {
+                                    throw new IllegalStateException("Unexpected symbolic link for notifier in " + directory.location);
+                                }
                                 boolean global = Boolean.parseBoolean(target.getProperty("globalSemaphore"));
-                                dispatcher.incrementSemaphore(directory, "_notifier", global, notifications);
+                                dispatcher.incrementSemaphore(directory.location, "_notifier", global, notifications);
                                 try {
                                     Socket socket = serverSocket.accept();
                                     String answer = new String(read(socket), "UTF-8");
@@ -1868,10 +1869,10 @@ public interface VirtualMachine {
                                         throw new IllegalStateException("Unexpected answered to attachment: " + answer);
                                     }
                                 } finally {
-                                    dispatcher.decrementSemaphore(directory, "_notifier", global, notifications);
+                                    dispatcher.decrementSemaphore(directory.location, "_notifier", global, notifications);
                                 }
                             } finally {
-                                for (Map.Entry<RandomAccessFile, FileLock> entry : locks.entrySet()) {
+                                for (Map.Entry<FileChannel, FileLock> entry : locks.entrySet()) {
                                     try {
                                         try {
                                             entry.getValue().release();
@@ -1884,8 +1885,10 @@ public interface VirtualMachine {
                                 }
                             }
                         } finally {
-                            if (!reply.delete()) {
-                                reply.deleteOnExit();
+                            try {
+                                receiver.delete("replyInfo", false);
+                            } finally {
+                                receiver.close();
                             }
                         }
                     } finally {
@@ -1896,6 +1899,80 @@ public interface VirtualMachine {
                 }
             } finally {
                 attachLock.close();
+            }
+        }
+
+        /**
+         * Opens a lock file that is shared by all users.
+         *
+         * @param directory  The attachment folder.
+         * @param name       The name of the lock file.
+         * @param userId     The user id of the current process.
+         * @param dispatcher The dispatcher to use.
+         * @return A channel for the lock file.
+         * @throws IOException If an I/O exception occurs.
+         */
+        private static FileChannel openLockFile(Folder directory, String name, long userId, Dispatcher dispatcher) throws IOException {
+            FileChannel channel = directory.create(name, 0666);
+            boolean created = channel != null;
+            if (channel == null) {
+                channel = directory.access(name, true);
+            }
+            boolean completed = false;
+            try {
+                if (created || userId == 0L || dispatcher.getOwnerIdOf(new File(directory.location, name)) == userId) {
+                    directory.setPermissions(name, 0666);
+                }
+                completed = true;
+                return channel;
+            } finally {
+                if (!completed) {
+                    channel.close();
+                }
+            }
+        }
+
+        /**
+         * Opens the file that a virtual machine uses for synchronizing notifications. This file is always located in the folder
+         * of the virtual machine, or in the attachment folder for virtual machines that do not declare such a file.
+         *
+         * @param directory The attachment folder.
+         * @param name      The name of the virtual machine's folder or {@code null} to use the attachment folder.
+         * @return A channel for the file.
+         * @throws IOException If an I/O exception occurs.
+         */
+        private static FileChannel openSyncFile(Folder directory, @MaybeNull String name) throws IOException {
+            Folder folder = name == null ? directory : directory.open(name);
+            try {
+                FileChannel channel = folder.create("attachNotificationSync", 0666);
+                return channel == null ? folder.access("attachNotificationSync", true) : channel;
+            } finally {
+                if (name != null) {
+                    folder.close();
+                }
+            }
+        }
+
+        /**
+         * Removes the folder of a virtual machine that is no longer alive. Only files that are known to be created by a virtual
+         * machine are deleted.
+         *
+         * @param directory The attachment folder.
+         * @param name      The name of the virtual machine's folder.
+         */
+        private static void removeStaleFolder(Folder directory, String name) {
+            try {
+                Folder folder = directory.open(name);
+                try {
+                    for (String file : Arrays.asList("attachInfo", "replyInfo", "attachNotificationSync")) {
+                        folder.delete(file, false);
+                    }
+                } finally {
+                    folder.close();
+                }
+                directory.delete(name, true);
+            } catch (IOException ignored) {
+                /* do nothing */
             }
         }
 
@@ -2039,6 +2116,658 @@ public interface VirtualMachine {
         }
 
         /**
+         * A folder that is used for exchanging files with an OpenJ9 virtual machine. As such folders can be controlled by other
+         * users, files are only addressed by their simple name and symbolic links are never followed.
+         */
+        protected abstract static class Folder implements Closeable {
+
+            /**
+             * The location of this folder.
+             */
+            protected final File location;
+
+            /**
+             * Creates a new folder.
+             *
+             * @param location The location of this folder.
+             */
+            protected Folder(File location) {
+                this.location = location;
+            }
+
+            /**
+             * Opens the supplied attachment folder. If the current VM and file system support it, the folder is pinned such that it
+             * cannot be exchanged after opening it. Otherwise, symbolic links are checked for prior to accessing a file.
+             *
+             * @param location   The location of the folder.
+             * @param dispatcher The dispatcher to use if the folder cannot be pinned.
+             * @return The opened folder.
+             * @throws IOException If the folder cannot be opened or if it is a symbolic link.
+             */
+            protected static Folder of(File location, Dispatcher dispatcher) throws IOException {
+                location = location.getAbsoluteFile();
+                Folder folder = ForSecureDirectoryStream.tryOpen(location);
+                if (folder != null) {
+                    return folder;
+                } else if (isSymbolicLink(location)) {
+                    throw new IOException("Attachment folder is a symbolic link: " + location);
+                } else {
+                    return new ForFileSystemPath(location, dispatcher);
+                }
+            }
+
+            /**
+             * Checks if a file is a symbolic link.
+             *
+             * @param file The file to check.
+             * @return {@code true} if the file is a symbolic link.
+             * @throws IOException If an I/O exception occurs.
+             */
+            protected static boolean isSymbolicLink(File file) throws IOException {
+                try {
+                    return (Boolean) Class.forName("java.nio.file.Files")
+                            .getMethod("isSymbolicLink", Class.forName("java.nio.file.Path"))
+                            .invoke(null, File.class.getMethod("toPath").invoke(file));
+                } catch (ClassNotFoundException ignored) {
+                    File parent = file.getAbsoluteFile().getParentFile();
+                    File resolved = parent == null
+                            ? file.getAbsoluteFile()
+                            : new File(parent.getCanonicalFile(), file.getName());
+                    return !resolved.getCanonicalFile().equals(resolved);
+                } catch (Exception exception) {
+                    throw new IllegalStateException("Failed to check for symbolic link: " + file, exception);
+                }
+            }
+
+            /**
+             * Validates that a name represents a direct child of a folder.
+             *
+             * @param name The name to validate.
+             * @return The supplied name.
+             * @throws IOException If the name is not a simple file name.
+             */
+            protected static String validate(@MaybeNull String name) throws IOException {
+                if (name == null
+                        || name.length() == 0
+                        || name.equals(".")
+                        || name.equals("..")
+                        || name.indexOf('/') != -1
+                        || name.indexOf('\\') != -1
+                        || name.indexOf(':') != -1
+                        || name.indexOf('\0') != -1) {
+                    throw new IOException("Not a simple file name: " + name);
+                }
+                return name;
+            }
+
+            /**
+             * Lists the names of all files in this folder.
+             *
+             * @return A list of all file names.
+             * @throws IOException If an I/O exception occurs.
+             */
+            protected abstract List<String> list() throws IOException;
+
+            /**
+             * Opens a folder within this folder.
+             *
+             * @param name The name of the folder.
+             * @return The opened folder.
+             * @throws IOException If the folder does not exist, or if it is not a folder or a symbolic link.
+             */
+            protected abstract Folder open(String name) throws IOException;
+
+            /**
+             * Creates a new file.
+             *
+             * @param name        The name of the file.
+             * @param permissions The file's permissions which might be reduced by the user's mask.
+             * @return A channel for the created file or {@code null} if a file of this name already exists.
+             * @throws IOException If an I/O exception occurs.
+             */
+            @MaybeNull
+            protected abstract FileChannel create(String name, int permissions) throws IOException;
+
+            /**
+             * Opens an existing file for reading, and possibly for writing.
+             *
+             * @param name     The name of the file.
+             * @param writable {@code true} if the file should be writable.
+             * @return A channel for the file.
+             * @throws IOException If the file does not exist or if it is a symbolic link.
+             */
+            protected abstract FileChannel access(String name, boolean writable) throws IOException;
+
+            /**
+             * Sets a file's permissions.
+             *
+             * @param name        The name of the file.
+             * @param permissions The permissions to set.
+             * @throws IOException If an I/O exception occurs.
+             */
+            protected abstract void setPermissions(String name, int permissions) throws IOException;
+
+            /**
+             * Changes the owner of a file to the owner of this folder. Can be called only if this process is owned by root.
+             *
+             * @param name The name of the file.
+             * @throws IOException If an I/O exception occurs.
+             */
+            protected abstract void alignOwner(String name) throws IOException;
+
+            /**
+             * Deletes a file or an empty folder, if it exists and if possible.
+             *
+             * @param name   The name of the file or folder.
+             * @param folder {@code true} if a folder should be deleted.
+             */
+            protected abstract void delete(String name, boolean folder);
+
+            /**
+             * A folder that is accessed by its path. An exchange of a file after checking for a symbolic link cannot be discovered.
+             */
+            protected static class ForFileSystemPath extends Folder {
+
+                /**
+                 * The dispatcher to use.
+                 */
+                private final Dispatcher dispatcher;
+
+                /**
+                 * Creates a new folder that is accessed by its path.
+                 *
+                 * @param location   The location of this folder.
+                 * @param dispatcher The dispatcher to use.
+                 */
+                protected ForFileSystemPath(File location, Dispatcher dispatcher) {
+                    super(location);
+                    this.dispatcher = dispatcher;
+                }
+
+                /**
+                 * Resolves a file and assures that it is not a symbolic link.
+                 *
+                 * @param name The name of the file.
+                 * @return The resolved file.
+                 * @throws IOException If the file is a symbolic link.
+                 */
+                private File resolve(String name) throws IOException {
+                    File file = new File(location, validate(name));
+                    if (isSymbolicLink(file)) {
+                        throw new IOException("Unexpected symbolic link: " + file);
+                    }
+                    return file;
+                }
+
+                @Override
+                protected List<String> list() throws IOException {
+                    String[] name = location.list();
+                    if (name == null) {
+                        throw new IOException("Cannot list files of " + location);
+                    }
+                    return Arrays.asList(name);
+                }
+
+                @Override
+                protected Folder open(String name) throws IOException {
+                    File file = resolve(name);
+                    if (!file.isDirectory()) {
+                        throw new IOException("Not a folder: " + file);
+                    }
+                    return new ForFileSystemPath(file, dispatcher);
+                }
+
+                @Override
+                @MaybeNull
+                protected FileChannel create(String name, int permissions) throws IOException {
+                    File file = new File(location, validate(name));
+                    if (!file.createNewFile()) {
+                        return null;
+                    }
+                    setPermissions(name, permissions);
+                    return access(name, true);
+                }
+
+                @Override
+                @SuppressFBWarnings(value = "OS_OPEN_STREAM", justification = "The file is closed by closing its channel.")
+                protected FileChannel access(String name, boolean writable) throws IOException {
+                    File file = resolve(name);
+                    if (!file.isFile()) {
+                        throw new IOException("Not a file: " + file);
+                    }
+                    return new RandomAccessFile(file, writable ? "rw" : "r").getChannel();
+                }
+
+                @Override
+                protected void setPermissions(String name, int permissions) throws IOException {
+                    dispatcher.setPermissions(resolve(name), permissions);
+                }
+
+                @Override
+                protected void alignOwner(String name) throws IOException {
+                    int userId = dispatcher.getOwnerIdOf(location);
+                    if (userId != 0) {
+                        dispatcher.chownFileToUser(resolve(name), userId);
+                    }
+                }
+
+                @Override
+                protected void delete(String name, boolean folder) {
+                    File file = new File(location, name);
+                    if (!file.delete() && !folder && file.exists()) {
+                        file.deleteOnExit();
+                    }
+                }
+
+                /**
+                 * {@inheritDoc}
+                 */
+                public void close() {
+                    /* do nothing */
+                }
+            }
+
+            /**
+             * A folder that is represented by an open {@code java.nio.file.SecureDirectoryStream}. All files are resolved relatively to
+             * the open folder without following symbolic links, and are altered by their file descriptor. Therefore, neither the folder
+             * nor a file can be exchanged for a symbolic link while they are processed. The API is available since Java 7 but not
+             * supported on all platforms.
+             */
+            protected static class ForSecureDirectoryStream extends Folder {
+
+                /**
+                 * The pattern of a path to another process's root folder on Linux.
+                 */
+                private static final Pattern PROCESS_ROOT = Pattern.compile("(/proc/[^/]+/root)/+(.+)");
+
+                /**
+                 * The API to use or {@code null} if it is not available on the current VM.
+                 */
+                @MaybeNull
+                private static final Api API = Api.make();
+
+                /**
+                 * The {@code java.nio.file.SecureDirectoryStream} that represents this folder.
+                 */
+                private final Closeable stream;
+
+                /**
+                 * Creates a new folder for an open directory stream.
+                 *
+                 * @param location The location of this folder.
+                 * @param stream   The {@code java.nio.file.SecureDirectoryStream} that represents this folder.
+                 */
+                protected ForSecureDirectoryStream(File location, Closeable stream) {
+                    super(location);
+                    this.stream = stream;
+                }
+
+                /**
+                 * Opens a folder if this is supported by the current VM and platform.
+                 *
+                 * @param location The absolute location of the folder.
+                 * @return The opened folder or {@code null} if this feature is not supported.
+                 * @throws IOException If the folder cannot be opened.
+                 */
+                @MaybeNull
+                protected static Folder tryOpen(File location) throws IOException {
+                    if (API == null) {
+                        return null;
+                    }
+                    File root = location.getParentFile();
+                    if (root == null) {
+                        throw new IOException("Not a valid attachment folder: " + location);
+                    }
+                    List<String> names = Collections.singletonList(location.getName());
+                    // The file system of another process, for example in a container, is not trusted. An absolute symbolic link
+                    // within it would be resolved against the root folder of this process. No link must therefore be followed.
+                    Matcher matcher = PROCESS_ROOT.matcher(location.getPath());
+                    if (matcher.matches()) {
+                        root = new File(matcher.group(1));
+                        names = Arrays.asList(matcher.group(2).split("/+"));
+                    }
+                    Closeable stream = (Closeable) Api.invoke(API.newDirectoryStream, null, API.toPath(root));
+                    if (!API.secureDirectoryStream.isInstance(stream)) {
+                        stream.close();
+                        return null;
+                    }
+                    Folder folder = new ForSecureDirectoryStream(root, stream);
+                    for (String name : names) {
+                        Folder next;
+                        try {
+                            next = folder.open(name);
+                        } finally {
+                            folder.close();
+                        }
+                        folder = next;
+                    }
+                    return folder;
+                }
+
+                /**
+                 * Opens a file.
+                 *
+                 * @param name       The name of the file.
+                 * @param options    The options for opening the file, additionally to not following symbolic links.
+                 * @param attributes An array of the file's attributes upon creation.
+                 * @return A channel for the opened file.
+                 * @throws IOException If an I/O exception occurs.
+                 */
+                private FileChannel channel(String name, List<?> options, Object attributes) throws IOException {
+                    Set<Object> set = new HashSet<Object>(options);
+                    set.add(API.noFollowLinks);
+                    return (FileChannel) Api.invoke(API.newByteChannel, stream, API.toPath(new File(validate(name))), set, attributes);
+                }
+
+                /**
+                 * Resolves the attributes of a file without following symbolic links.
+                 *
+                 * @param name The name of the file.
+                 * @return The {@code java.nio.file.attribute.PosixFileAttributeView} of the file.
+                 * @throws IOException If an I/O exception occurs.
+                 */
+                private Object attributes(String name) throws IOException {
+                    return Api.invoke(API.getFileAttributeView,
+                            stream,
+                            API.toPath(new File(validate(name))),
+                            API.posixFileAttributeView,
+                            API.linkOptions);
+                }
+
+                @Override
+                protected List<String> list() throws IOException {
+                    // A directory stream can only be iterated once such that a new stream is needed.
+                    Closeable stream = (Closeable) Api.invoke(API.openDirectoryStream, this.stream, API.toPath(new File(".")), API.linkOptions);
+                    try {
+                        List<String> names = new ArrayList<String>();
+                        for (Object path : (Iterable<?>) stream) {
+                            names.add(new File(path.toString()).getName());
+                        }
+                        return names;
+                    } finally {
+                        stream.close();
+                    }
+                }
+
+                @Override
+                protected Folder open(String name) throws IOException {
+                    return new ForSecureDirectoryStream(new File(location, name), (Closeable) Api.invoke(API.openDirectoryStream,
+                            stream,
+                            API.toPath(new File(validate(name))),
+                            API.linkOptions));
+                }
+
+                @Override
+                @MaybeNull
+                protected FileChannel create(String name, int permissions) throws IOException {
+                    Object attributes = Array.newInstance(API.fileAttribute, 1);
+                    Array.set(attributes, 0, Api.invoke(API.asFileAttribute, null, API.toPermissions(permissions)));
+                    try {
+                        return channel(name, Arrays.asList(API.read, API.write, API.createNew), attributes);
+                    } catch (IOException exception) {
+                        if (exception.getClass().getName().equals("java.nio.file.FileAlreadyExistsException")) {
+                            return null;
+                        }
+                        throw exception;
+                    }
+                }
+
+                @Override
+                protected FileChannel access(String name, boolean writable) throws IOException {
+                    return channel(name,
+                            writable ? Arrays.asList(API.read, API.write) : Collections.singletonList(API.read),
+                            Array.newInstance(API.fileAttribute, 0));
+                }
+
+                @Override
+                protected void setPermissions(String name, int permissions) throws IOException {
+                    Api.invoke(API.setPermissions, attributes(name), API.toPermissions(permissions));
+                }
+
+                @Override
+                protected void alignOwner(String name) throws IOException {
+                    Object owner = Api.invoke(API.getOwner, Api.invoke(API.getFolderAttributeView, stream, API.posixFileAttributeView));
+                    Api.invoke(API.setOwner, attributes(name), owner);
+                }
+
+                @Override
+                protected void delete(String name, boolean folder) {
+                    try {
+                        Api.invoke(folder ? API.deleteDirectory : API.deleteFile, stream, API.toPath(new File(validate(name))));
+                    } catch (IOException ignored) {
+                        /* do nothing */
+                    }
+                }
+
+                /**
+                 * {@inheritDoc}
+                 */
+                public void close() throws IOException {
+                    stream.close();
+                }
+
+                /**
+                 * A reflective representation of the file system API that was introduced in Java 7.
+                 */
+                private static class Api {
+
+                    /**
+                     * The {@code java.nio.file.SecureDirectoryStream} type.
+                     */
+                    private final Class<?> secureDirectoryStream;
+
+                    /**
+                     * The {@code java.nio.file.attribute.FileAttribute} type.
+                     */
+                    private final Class<?> fileAttribute;
+
+                    /**
+                     * The {@code java.nio.file.attribute.PosixFileAttributeView} type.
+                     */
+                    private final Class<?> posixFileAttributeView;
+
+                    /**
+                     * The {@code java.io.File#toPath} method.
+                     */
+                    private final Method toPath;
+
+                    /**
+                     * The {@code java.nio.file.Files#newDirectoryStream} method.
+                     */
+                    private final Method newDirectoryStream;
+
+                    /**
+                     * The {@code java.nio.file.SecureDirectoryStream#newDirectoryStream} method.
+                     */
+                    private final Method openDirectoryStream;
+
+                    /**
+                     * The {@code java.nio.file.SecureDirectoryStream#newByteChannel} method.
+                     */
+                    private final Method newByteChannel;
+
+                    /**
+                     * The {@code java.nio.file.SecureDirectoryStream#deleteFile} method.
+                     */
+                    private final Method deleteFile;
+
+                    /**
+                     * The {@code java.nio.file.SecureDirectoryStream#deleteDirectory} method.
+                     */
+                    private final Method deleteDirectory;
+
+                    /**
+                     * The {@code java.nio.file.SecureDirectoryStream#getFileAttributeView} method for the folder itself.
+                     */
+                    private final Method getFolderAttributeView;
+
+                    /**
+                     * The {@code java.nio.file.SecureDirectoryStream#getFileAttributeView} method for a contained file.
+                     */
+                    private final Method getFileAttributeView;
+
+                    /**
+                     * The {@code java.nio.file.attribute.FileOwnerAttributeView#getOwner} method.
+                     */
+                    private final Method getOwner;
+
+                    /**
+                     * The {@code java.nio.file.attribute.FileOwnerAttributeView#setOwner} method.
+                     */
+                    private final Method setOwner;
+
+                    /**
+                     * The {@code java.nio.file.attribute.PosixFileAttributeView#setPermissions} method.
+                     */
+                    private final Method setPermissions;
+
+                    /**
+                     * The {@code java.nio.file.attribute.PosixFilePermissions#fromString} method.
+                     */
+                    private final Method fromString;
+
+                    /**
+                     * The {@code java.nio.file.attribute.PosixFilePermissions#asFileAttribute} method.
+                     */
+                    private final Method asFileAttribute;
+
+                    /**
+                     * The {@code java.nio.file.StandardOpenOption#READ} constant.
+                     */
+                    private final Object read;
+
+                    /**
+                     * The {@code java.nio.file.StandardOpenOption#WRITE} constant.
+                     */
+                    private final Object write;
+
+                    /**
+                     * The {@code java.nio.file.StandardOpenOption#CREATE_NEW} constant.
+                     */
+                    private final Object createNew;
+
+                    /**
+                     * The {@code java.nio.file.LinkOption#NOFOLLOW_LINKS} constant.
+                     */
+                    private final Object noFollowLinks;
+
+                    /**
+                     * An array that contains only {@code java.nio.file.LinkOption#NOFOLLOW_LINKS}.
+                     */
+                    private final Object linkOptions;
+
+                    /**
+                     * Resolves the API.
+                     *
+                     * @throws Exception If the API is not available.
+                     */
+                    private Api() throws Exception {
+                        Class<?> path = Class.forName("java.nio.file.Path");
+                        Class<?> linkOption = Class.forName("java.nio.file.LinkOption");
+                        Class<?> openOption = Class.forName("java.nio.file.StandardOpenOption");
+                        Class<?> permissions = Class.forName("java.nio.file.attribute.PosixFilePermissions");
+                        secureDirectoryStream = Class.forName("java.nio.file.SecureDirectoryStream");
+                        fileAttribute = Class.forName("java.nio.file.attribute.FileAttribute");
+                        posixFileAttributeView = Class.forName("java.nio.file.attribute.PosixFileAttributeView");
+                        noFollowLinks = linkOption.getField("NOFOLLOW_LINKS").get(null);
+                        linkOptions = Array.newInstance(linkOption, 1);
+                        Array.set(linkOptions, 0, noFollowLinks);
+                        read = openOption.getField("READ").get(null);
+                        write = openOption.getField("WRITE").get(null);
+                        createNew = openOption.getField("CREATE_NEW").get(null);
+                        toPath = File.class.getMethod("toPath");
+                        newDirectoryStream = Class.forName("java.nio.file.Files").getMethod("newDirectoryStream", path);
+                        openDirectoryStream = secureDirectoryStream.getMethod("newDirectoryStream", Object.class, linkOptions.getClass());
+                        newByteChannel = secureDirectoryStream.getMethod("newByteChannel",
+                                Object.class,
+                                Set.class,
+                                Array.newInstance(fileAttribute, 0).getClass());
+                        deleteFile = secureDirectoryStream.getMethod("deleteFile", Object.class);
+                        deleteDirectory = secureDirectoryStream.getMethod("deleteDirectory", Object.class);
+                        getFolderAttributeView = secureDirectoryStream.getMethod("getFileAttributeView", Class.class);
+                        getFileAttributeView = secureDirectoryStream.getMethod("getFileAttributeView",
+                                Object.class,
+                                Class.class,
+                                linkOptions.getClass());
+                        getOwner = posixFileAttributeView.getMethod("getOwner");
+                        setOwner = posixFileAttributeView.getMethod("setOwner", Class.forName("java.nio.file.attribute.UserPrincipal"));
+                        setPermissions = posixFileAttributeView.getMethod("setPermissions", Set.class);
+                        fromString = permissions.getMethod("fromString", String.class);
+                        asFileAttribute = permissions.getMethod("asFileAttribute", Set.class);
+                    }
+
+                    /**
+                     * Resolves the API if it is available.
+                     *
+                     * @return The resolved API or {@code null} if it is not available.
+                     */
+                    @MaybeNull
+                    @SuppressFBWarnings(value = "REC_CATCH_EXCEPTION", justification = "Any exception indicates a missing API.")
+                    private static Api make() {
+                        try {
+                            return new Api();
+                        } catch (Exception ignored) {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * Invokes a method and unwraps its exception.
+                     *
+                     * @param method   The method to invoke.
+                     * @param target   The instance to invoke the method on or {@code null} if the method is static.
+                     * @param argument The method's arguments.
+                     * @return The method's return value.
+                     * @throws IOException If the method throws an I/O exception.
+                     */
+                    private static Object invoke(Method method, @MaybeNull Object target, Object... argument) throws IOException {
+                        try {
+                            return method.invoke(target, argument);
+                        } catch (InvocationTargetException exception) {
+                            Throwable cause = exception.getTargetException();
+                            if (cause instanceof IOException) {
+                                throw (IOException) cause;
+                            } else if (cause instanceof RuntimeException) {
+                                throw (RuntimeException) cause;
+                            } else if (cause instanceof Error) {
+                                throw (Error) cause;
+                            }
+                            throw new IllegalStateException("Unexpected exception from " + method, cause);
+                        } catch (IllegalAccessException exception) {
+                            throw new IllegalStateException("Cannot access " + method, exception);
+                        }
+                    }
+
+                    /**
+                     * Translates a file to a path.
+                     *
+                     * @param file The file to translate.
+                     * @return The {@code java.nio.file.Path} that represents the file.
+                     * @throws IOException If an I/O exception occurs.
+                     */
+                    private Object toPath(File file) throws IOException {
+                        return invoke(toPath, file);
+                    }
+
+                    /**
+                     * Translates permission bits.
+                     *
+                     * @param permissions The permission bits.
+                     * @return A set of {@code java.nio.file.attribute.PosixFilePermission}s.
+                     * @throws IOException If an I/O exception occurs.
+                     */
+                    private Object toPermissions(int permissions) throws IOException {
+                        StringBuilder builder = new StringBuilder();
+                        for (int index = 0; index < 9; index++) {
+                            builder.append((permissions & (0400 >> index)) == 0 ? '-' : "rwx".charAt(index % 3));
+                        }
+                        return invoke(fromString, null, builder.toString());
+                    }
+                }
+            }
+        }
+
+        /**
          * A dispatcher for native operations being used for communication with an OpenJ9 virtual machine.
          */
         public interface Dispatcher {
@@ -2179,7 +2908,13 @@ public interface VirtualMachine {
                  * {@inheritDoc}
                  */
                 public boolean isExistingProcess(int processId) {
-                    return library.kill(processId, PosixLibrary.NULL_SIGNAL) != PosixLibrary.ESRCH;
+                    try {
+                        library.kill(processId, PosixLibrary.NULL_SIGNAL);
+                        return true;
+                    } catch (LastErrorException exception) {
+                        // Any other error, such as a lack of permission to signal the process, implies that the process exists.
+                        return exception.getErrorCode() != PosixLibrary.ESRCH;
+                    }
                 }
 
                 /**
@@ -2215,7 +2950,7 @@ public interface VirtualMachine {
                  * {@inheritDoc}
                  */
                 public void chownFileToUser(File file, long userId) {
-                    library.chown(file.getAbsolutePath(), userId);
+                    library.lchown(file.getAbsolutePath(), (int) userId, PosixLibrary.UNCHANGED);
                 }
 
                 /**
@@ -2257,6 +2992,11 @@ public interface VirtualMachine {
                      * A null signal.
                      */
                     int NULL_SIGNAL = 0;
+
+                    /**
+                     * Indicates that a user or group id should not be changed.
+                     */
+                    int UNCHANGED = -1;
 
                     /**
                      * Indicates that a process does not exist.
@@ -2320,14 +3060,15 @@ public interface VirtualMachine {
                     int chmod(String path, int mode) throws LastErrorException;
 
                     /**
-                     * Runs the {@code chown} command.
+                     * Runs the {@code lchown} command which does not follow symbolic links.
                      *
-                     * @param path   The file path.
-                     * @param userId The user id to set.
+                     * @param path    The file path.
+                     * @param userId  The user id to set.
+                     * @param groupId The group id to set.
                      * @return The return code.
                      * @throws LastErrorException If an error occurred.
                      */
-                    int chown(String path, long userId) throws LastErrorException;
+                    int lchown(String path, int userId, int groupId) throws LastErrorException;
 
                     /**
                      * Runs the {@code ftok} command.
