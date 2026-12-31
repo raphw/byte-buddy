@@ -15,7 +15,6 @@
  */
 package net.bytebuddy.matcher;
 
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import net.bytebuddy.build.HashCodeAndEqualsPlugin;
 
 /**
@@ -98,9 +97,8 @@ public class StringMatcher extends ElementMatcher.Junction.ForNonNullValues<Stri
          */
         STARTS_WITH_IGNORE_CASE("startsWithIgnoreCase") {
             @Override
-            @SuppressFBWarnings(value = "DM_CONVERT_CASE", justification = "Both strings are transformed by the default locale.")
             protected boolean matches(String expected, String actual) {
-                return actual.toLowerCase().startsWith(expected.toLowerCase());
+                return actual.regionMatches(true, 0, expected, 0, expected.length());
             }
         },
 
@@ -119,9 +117,8 @@ public class StringMatcher extends ElementMatcher.Junction.ForNonNullValues<Stri
          */
         ENDS_WITH_IGNORE_CASE("endsWithIgnoreCase") {
             @Override
-            @SuppressFBWarnings(value = "DM_CONVERT_CASE", justification = "Both strings are transformed by the default locale.")
             protected boolean matches(String expected, String actual) {
-                return actual.toLowerCase().endsWith(expected.toLowerCase());
+                return actual.regionMatches(true, actual.length() - expected.length(), expected, 0, expected.length());
             }
         },
 
@@ -140,9 +137,13 @@ public class StringMatcher extends ElementMatcher.Junction.ForNonNullValues<Stri
          */
         CONTAINS_IGNORE_CASE("containsIgnoreCase") {
             @Override
-            @SuppressFBWarnings(value = "DM_CONVERT_CASE", justification = "Both strings are transformed by the default locale.")
             protected boolean matches(String expected, String actual) {
-                return actual.toLowerCase().contains(expected.toLowerCase());
+                for (int index = 0; index <= actual.length() - expected.length(); index++) {
+                    if (actual.regionMatches(true, index, expected, 0, expected.length())) {
+                        return true;
+                    }
+                }
+                return false;
             }
         },
 
