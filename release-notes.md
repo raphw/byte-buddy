@@ -1,6 +1,15 @@
 Byte Buddy release notes
 ------------------------
 
+### 30. December 2026: version 1.18.18
+
+- Avoid that files of other users are changed by a symbolic link race when attaching to an OpenJ9 virtual machine.
+- Correct widening of `byte` constants to `double`.
+- Do not consider static or private interface methods, or type initializers of interfaces, as default methods.
+- Limit the nesting depth of inner classes in generic type signatures, and the number of array dimensions to 255, when resolving types using a `TypePool`.
+- Reject malformed type descriptors and type paths when parsing a class file using a `TypePool`.
+- Resolve type annotations of inner classes and their owner types correctly when using a `TypePool`.
+
 ### 1. November 2026: version 1.18.17
 
 - Resolve Android classes jars for AAR Byte Buddy plugins on AGP 9.5
